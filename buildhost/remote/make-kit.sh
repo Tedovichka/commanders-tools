@@ -227,6 +227,21 @@ print(about.get("version", "?"), about.get("commit", "?"), about.get("site", "?"
 		;;
 	esac
 fi
+# GPL-3.0 (section 6d): the Corresponding Source of the engine in the apps and the engine page, offered from the same
+# place as they are: site/download/source/, with the licence beside it, and named in index.json. make-kits.sh of the
+# editing machine puts the snapshot of the commit into ~/commanders-kits/inputs/source.
+SOURCE_TAR="$(ls ~/commanders-kits/inputs/source/commanders-engine-"$GAME_COMMIT"*-source.tar.gz 2>/dev/null | head -1 || true)"
+if [ -n "$SOURCE_TAR" ]; then
+	mkdir -p "$SERVER/site/download/source"
+	cp "$SOURCE_TAR" "$SERVER/site/download/source/"
+	tar -xzOf "$SOURCE_TAR" "$(basename "$SOURCE_TAR" -source.tar.gz)/LICENSE.md" > "$SERVER/site/download/source/LICENSE.txt"
+	printf 'The engine of this page is free software under the GNU GPL v3 (LICENSE.txt in /download/source/).\nIts source: /download/source/%s\n' \
+		"$(basename "$SOURCE_TAR")" > "$SERVER/site/engine/$WEB_ENGINE_COMMIT/SOURCE.txt" 2>/dev/null || true
+	echo "source: $(basename "$SOURCE_TAR") into site/download/source"
+elif [ -n "${RELEASE:-}" ]; then
+	echo "no source of $GAME_COMMIT in ~/commanders-kits/inputs/source: a kit for the players must offer it (GPL-3.0)" >&2
+	exit 1
+fi
 # What the download buttons of the front page read: the file, its size and sha256 for each system. The bundle for Linux is
 # under "linux-app": the apps of before 13 Nov 2026 read "linux" and their download of the 80 MB bundle hung at 32 MiB over
 # HTTP/2 (libsoup 3.0.7) until it timed out, at every start; without "linux" they open the lobby at once, which tells their
@@ -242,6 +257,11 @@ for system, name in (("windows", "CommandersOnline.exe"), ("linux-app", linux), 
     if os.path.isfile(path):
         with open(path, "rb") as f:
             index[system] = {"file": name, "size": os.path.getsize(path), "sha256": hashlib.sha256(f.read()).hexdigest()}
+# The source of the engine (GPL-3.0) and its licence.
+for name in sorted(os.listdir(os.path.join(d, "source"))) if os.path.isdir(os.path.join(d, "source")) else []:
+    if name.endswith("-source.tar.gz"):
+        index["source"] = {"file": "source/" + name, "size": os.path.getsize(os.path.join(d, "source", name)),
+                           "license": "GPL-3.0-or-later", "licenseFile": "source/LICENSE.txt"}
 # The Macs that the app for macOS runs on, for the page that offers it.
 if "mac" in index:
     index["mac"].update({"minimumMacOS": "26.0", "arch": "arm64"})

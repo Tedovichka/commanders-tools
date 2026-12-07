@@ -42,6 +42,22 @@ if [ -n "${GAME_COMMIT:-}" ]; then
 	fi
 	PROTOCOL="${PROTOCOL:-$(sed -n 's/.*PROTOCOL_VERSION = \([0-9]*\);.*/\1/p' <<< "$PROTOCOL_H" | head -1)}"
 	sync_tree "$LOBBY_TREE" "${LOBBY_COMMIT:-HEAD}" "$LOBBY_DEST" "${LOBBY_BRANCH:-}"
+	# GPL-3.0: the exact source of the engine of this kit goes on the site beside the apps (make-kit.sh puts it in
+	# site/download/source/). It is the public snapshot of the commit (tools/publish/publish.py), checked as GitHub's is.
+	if [ "$GAME_COMMIT" != WORKTREE ]; then
+		C="$(git -C "$GAME_TREE" rev-parse --short=8 "$GAME_COMMIT")"
+		S="$(mktemp -d)"
+		UPSTREAM_BASE="$(git -C "$GAME_TREE" merge-base "$GAME_COMMIT" origin/main)" \
+			python3 -I "$HERE/../publish/publish.py" "$GAME_TREE" "$GAME_COMMIT" "$S/out" \
+			|| { sed 's/^/  /' "$S/out/hits.txt" >&2; echo "the source of $C does not pass the check of tools/publish: no kit" >&2; exit 1; }
+		mv "$S/out/tree" "$S/commanders-engine-$C"
+		tar -C "$S" -czf "$S/commanders-engine-$C-source.tar.gz" "commanders-engine-$C"
+		"${SSH[@]}" "mkdir -p ~/commanders-kits/inputs/source"
+		scp -q -i "$KEY" -o IdentitiesOnly=yes "$S/commanders-engine-$C-source.tar.gz" "$HOST:commanders-kits/inputs/source/"
+		rm -rf "$S"
+	else
+		echo "WARNING: a kit of WORKTREE has no published source: not for the site (GPL-3.0)." >&2
+	fi
 	KIT="$(remote make-kit.sh --built "$BUILT" "$LOBBY_DEST" | tee /dev/stderr | tail -1)"
 else
 	sync_tree "$SERVER_TREE" "${SERVER_COMMIT:-HEAD}" "$SERVER_DEST" "${SERVER_BRANCH:-}"
