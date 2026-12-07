@@ -1,0 +1,91 @@
+# The test of moves (moves.sh): orders as a player's clicks on exact frames, deterministic, slot 0 of moves.cfg.
+# Into a building: 10 infantry into a tunnel network (10 places), 5 into a bunker (5 places). Capture: rangers with
+# the upgrade take a barracks of another player (moves.sh adds it next to the start), with 9 infantry in front of it. Vehicles: two columns of 12 tanks
+# swap places through each other; 12 tanks go into a crowd of 8 that stands. Coordinates from the start: x towards the
+# middle of the starts, y to its left.
+origin start
+upgrade Upgrade_InfantryCaptureBuilding 2
+# A command center far from the tests keeps the player in the game: a network game defeats a player without one.
+object AmericaCommandCenter -600 450 0 0 1 0 -1 99 0 -
+object GLATunnelNetwork 320 -200 0 0 1 0 -1 1 0 -
+object GLAInfantryRebel 120 -230 0 0 1 0 -1 2 0 -
+object GLAInfantryRebel 138 -230 0 0 1 0 -1 3 0 -
+object GLAInfantryRebel 156 -230 0 0 1 0 -1 4 0 -
+object GLAInfantryRebel 174 -230 0 0 1 0 -1 5 0 -
+object GLAInfantryRebel 192 -230 0 0 1 0 -1 6 0 -
+object GLAInfantryRebel 120 -190 0 0 1 0 -1 7 0 -
+object GLAInfantryRebel 138 -190 0 0 1 0 -1 8 0 -
+object GLAInfantryRebel 156 -190 0 0 1 0 -1 9 0 -
+object GLAInfantryRebel 174 -190 0 0 1 0 -1 10 0 -
+object GLAInfantryRebel 192 -190 0 0 1 0 -1 11 0 -
+object ChinaBunker 320 120 0 0 1 0 -1 12 0 -
+object ChinaInfantryRedguard 140 120 0 0 1 0 -1 13 0 -
+object ChinaInfantryRedguard 158 120 0 0 1 0 -1 14 0 -
+object ChinaInfantryRedguard 176 120 0 0 1 0 -1 15 0 -
+object ChinaInfantryRedguard 194 120 0 0 1 0 -1 16 0 -
+object ChinaInfantryRedguard 212 120 0 0 1 0 -1 17 0 -
+object AmericaInfantryRanger -120 -40 0 0 1 0 -1 18 0 -
+object AmericaInfantryRanger -120 -20 0 0 1 0 -1 19 0 -
+object AmericaInfantryRanger -120 0 0 0 1 0 -1 20 0 -
+object AmericaInfantryRanger -120 20 0 0 1 0 -1 21 0 -
+object AmericaInfantryRanger -120 40 0 0 1 0 -1 22 0 -
+object ChinaTankBattleMaster -330 280 0 0 1 0 -1 23 0 -
+object AmericaTankCrusader 500 280 0 0 1 0 -1 24 0 -
+object GLATankMarauder -330 -320 0 0 1 0 -1 25 0 -
+object ChinaTankBattleMaster -290 280 0 0 1 0 -1 26 0 -
+object AmericaTankCrusader 540 280 0 0 1 0 -1 27 0 -
+object GLATankMarauder -290 -320 0 0 1 0 -1 28 0 -
+object ChinaTankBattleMaster -250 280 0 0 1 0 -1 29 0 -
+object AmericaTankCrusader 580 280 0 0 1 0 -1 30 0 -
+object GLATankMarauder -250 -320 0 0 1 0 -1 31 0 -
+object ChinaTankBattleMaster -210 280 0 0 1 0 -1 32 0 -
+object AmericaTankCrusader 620 280 0 0 1 0 -1 33 0 -
+object GLATankMarauder -210 -320 0 0 1 0 -1 34 0 -
+object ChinaTankBattleMaster -330 320 0 0 1 0 -1 35 0 -
+object AmericaTankCrusader 500 320 0 0 1 0 -1 36 0 -
+object GLATankMarauder -330 -360 0 0 1 0 -1 37 0 -
+object ChinaTankBattleMaster -290 320 0 0 1 0 -1 38 0 -
+object AmericaTankCrusader 540 320 0 0 1 0 -1 39 0 -
+object GLATankMarauder -290 -360 0 0 1 0 -1 40 0 -
+object ChinaTankBattleMaster -250 320 0 0 1 0 -1 41 0 -
+object AmericaTankCrusader 580 320 0 0 1 0 -1 42 0 -
+object GLATankMarauder -250 -360 0 0 1 0 -1 43 0 -
+object ChinaTankBattleMaster -210 320 0 0 1 0 -1 44 0 -
+object AmericaTankCrusader 620 320 0 0 1 0 -1 45 0 -
+object GLATankMarauder -210 -360 0 0 1 0 -1 46 0 -
+object ChinaTankBattleMaster -330 360 0 0 1 0 -1 47 0 -
+object AmericaTankCrusader 500 360 0 0 1 0 -1 48 0 -
+object GLATankMarauder -330 -400 0 0 1 0 -1 49 0 -
+object ChinaTankBattleMaster -290 360 0 0 1 0 -1 50 0 -
+object AmericaTankCrusader 540 360 0 0 1 0 -1 51 0 -
+object GLATankMarauder -290 -400 0 0 1 0 -1 52 0 -
+object ChinaTankBattleMaster -250 360 0 0 1 0 -1 53 0 -
+object AmericaTankCrusader 580 360 0 0 1 0 -1 54 0 -
+object GLATankMarauder -250 -400 0 0 1 0 -1 55 0 -
+object ChinaTankBattleMaster -210 360 0 0 1 0 -1 56 0 -
+object AmericaTankCrusader 620 360 0 0 1 0 -1 57 0 -
+object GLATankMarauder -210 -400 0 0 1 0 -1 58 0 -
+object ChinaTankGattling 560 -160 0 0 1 0 -1 59 0 -
+object ChinaTankGattling 600 -160 0 0 1 0 -1 60 0 -
+object ChinaTankGattling 640 -160 0 0 1 0 -1 61 0 -
+object ChinaTankGattling 680 -160 0 0 1 0 -1 62 0 -
+object ChinaTankGattling 560 -120 0 0 1 0 -1 63 0 -
+object ChinaTankGattling 600 -120 0 0 1 0 -1 64 0 -
+object ChinaTankGattling 640 -120 0 0 1 0 -1 65 0 -
+object ChinaTankGattling 680 -120 0 0 1 0 -1 66 0 -
+# A crowd of 9 that stands between the rangers and the barracks, just in front of it.
+object ChinaInfantryTankHunter -214 -60 0 0 1 0 -1 200 0 -
+object ChinaInfantryTankHunter -214 -45 0 0 1 0 -1 201 0 -
+object ChinaInfantryTankHunter -214 -30 0 0 1 0 -1 202 0 -
+object ChinaInfantryTankHunter -214 -15 0 0 1 0 -1 203 0 -
+object ChinaInfantryTankHunter -214 0 0 0 1 0 -1 204 0 -
+object ChinaInfantryTankHunter -214 15 0 0 1 0 -1 205 0 -
+object ChinaInfantryTankHunter -214 30 0 0 1 0 -1 206 0 -
+object ChinaInfantryTankHunter -214 45 0 0 1 0 -1 207 0 -
+object ChinaInfantryTankHunter -214 60 0 0 1 0 -1 208 0 -
+enter 5 GLAInfantryRebel GLATunnelNetwork 40
+enter 5 ChinaInfantryRedguard ChinaBunker 40
+capture 5 AmericaInfantryRanger ChinaBarracks 60
+move 5 ChinaTankBattleMaster 580 320 40
+move 5 AmericaTankCrusader -270 320 40
+move 5 GLATankMarauder 620 -140 40

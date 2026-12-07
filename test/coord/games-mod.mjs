@@ -1,0 +1,312 @@
+// A mod downloads once (Lobby games/catalog, phase 2): one visit of a persistent browser profile on the games stand.
+// The first visit gets the mod and plays a match of it; the next one must load it from where it was kept, with no byte of
+// its archives over the network. The bytes of /mods/ archives of the visit go to <out>/bytes.txt.
+//   [MOD=<id>] [MOD_STRINGS=<strings.json>] node games-mod.mjs <lobby url> <out dir> <profile dir | cdp:<port>> <first|again> [chrome|brave]
+// MOD: the game's id in the lobby's catalog (contra by default); its card and buttons go by the catalog's name and tag.
+// In the match it reads the engine's missing strings ("MISSING: '<label>'" in the WebAssembly memory of its worker). A
+// mod lacks some labels itself (Contra 009 Final P3 HF4: 219 such strings, 97 labels on the server); a string table lost
+// whole or in part gives thousands (4,255 with the engine before 0291bd9c). MOD_STRINGS, the mod's own table
+// (lib/mod-strings.py), is the bound: a label the engine misses that the table holds is a failure, and so is a label of
+// the middle or the end of the table that the engine's memory does not hold. MODS_MISSING_MAX, when given, bounds the
+// count of the strings too. The labels missed go to <out>/missing-<visit>.txt.
+// chrome: Chromium of Playwright with File System Access. Its native folder picker cannot be clicked by Playwright, so
+// showDirectoryPicker gives a folder of the private storage of the site with an INIZH.big in it, standing in for the
+// game folder: the mod goes to its CommandersOnlineData/Mods as into a real one, and the handle is kept as one.
+// brave: a Brave started with --remote-debugging-port; with its flag of File System Access on (Local State of the
+// profile), it goes as Chromium does; without it, the pop-up of the setting must show and nothing download.
+// other: Chromium without File System Access, as Firefox or Safari: the note, and the buttons of mods off.
+import { chromium } from 'playwright';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const [base, out, profile, visit, kind = 'chrome'] = process.argv.slice(2);
+const ZH = `${process.env.HOME}/commanders-host/zh`;
+mkdirSync(out, { recursive: true });
+const step = (text) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${text}`);
+const MOD = process.env.MOD || 'contra';
+const MISSING_MAX = process.env.MODS_MISSING_MAX ? Number(process.env.MODS_MISSING_MAX) : Infinity;
+const table = process.env.MOD_STRINGS ? JSON.parse(readFileSync(process.env.MOD_STRINGS, 'utf8')) : null;
+const TABLE_LABELS = table?.probe ?? [];
+const game = (await (await fetch(`${base}/api/games`)).json()).find((g) => g.id === MOD);
+if (!game) {
+  console.log(`FAIL ${visit}: the lobby offers no game ${MOD} (a testOnly game needs Lobby__TestGames)`);
+  process.exit(1);
+}
+const TAG = game.tag.toUpperCase();
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+let context;
+let browser;
+if (profile.startsWith('cdp:')) {
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${profile.slice(4)}`);
+  context = browser.contexts()[0];
+} else {
+  context = await chromium.launchPersistentContext(profile, {
+    channel: 'chromium', headless: true, viewport: { width: 1600, height: 900 },
+    args: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+  });
+}
+// Where the browser has the picker of its own, the stand-in replaces it; where it has none, there is none.
+await context.addInitScript((kind) => {
+  window.__nativePicker = typeof window.showDirectoryPicker === 'function';
+  if (kind === 'other')
+    delete window.showDirectoryPicker;
+  if (window.__nativePicker && kind !== 'other')
+    window.showDirectoryPicker = async () => {
+      const root = await navigator.storage.getDirectory();
+      const folder = await root.getDirectoryHandle('stand-in-zero-hour', { create: true });
+      await folder.getFileHandle('INIZH.big', { create: true });
+      return folder;
+    };
+}, kind);
+// The engine's worker keeps a handle on the WebAssembly memory it instantiates, for the count of the missing strings:
+// a change of the served engine-worker.js for this test, not of the engine.
+await context.route(/\/engine\/[^/]+\/engine-worker\.js(\?.*)?$/, async (route) => {
+  const response = await route.fetch();
+  const keep = `{ const keep = (p) => p.then((r) => { for (const v of Object.values((r.instance || r).exports)) if (v instanceof WebAssembly.Memory) self.__wasmMemory = v; return r; });
+  const i = WebAssembly.instantiate, s = WebAssembly.instantiateStreaming;
+  WebAssembly.instantiate = function (...a) { return keep(i.apply(this, a)); };
+  if (s) WebAssembly.instantiateStreaming = function (...a) { return keep(s.apply(this, a)); }; }
+`;
+  await route.fulfill({ response, body: keep + await response.text() });
+});
+// The engine's missing strings: "MISSING: '" in UTF-16 (GameTextManager::fetch keeps one per missing label, and the
+// screen copies of those shown) with the labels after it, and each of TABLE_LABELS as a label of the string table (an
+// AsciiString, 0 after it).
+async function missingStrings() {
+  for (const worker of page.workers()) {
+    const found = await worker.evaluate((labels) => {
+      if (!self.__wasmMemory)
+        return null;
+      const m = new Uint8Array(self.__wasmMemory.buffer);
+      const find = (bytes) => {
+        const at = [];
+        for (let i = m.indexOf(bytes[0]); i !== -1; i = m.indexOf(bytes[0], i + 1)) {
+          let j = 1;
+          while (j < bytes.length && m[i + j] === bytes[j])
+            j++;
+          if (j === bytes.length)
+            at.push(i);
+        }
+        return at;
+      };
+      const wide = Uint8Array.from([..."MISSING: '"].flatMap((c) => [c.charCodeAt(0), 0]));
+      const missed = new Set();
+      const at = find(wide);
+      for (const i of at) {
+        let label = '';
+        for (let k = i + wide.length; k < i + wide.length + 400 && !(m[k] === 0x27 && m[k + 1] === 0); k += 2)
+          label += String.fromCharCode(m[k] | (m[k + 1] << 8));
+        if (!label.startsWith('%'))   // not the engine's own format, "MISSING: '%hs'"
+          missed.add(label);
+      }
+      const table = {};
+      for (const l of labels)
+        table[l] = find(Uint8Array.from([...l].map((c) => c.charCodeAt(0)).concat(0))).length;
+      return { missing: at.length, labels: [...missed].sort(), table };
+    }, TABLE_LABELS).catch(() => null);
+    if (found)
+      return found;
+  }
+  return null;
+}
+// A tab of its own: Brave opens again the tabs of the visit before, each with an engine, which slows the new one.
+const page = await context.newPage();
+for (const other of context.pages())
+  if (other !== page)
+    await other.close();
+await page.setViewportSize({ width: 1600, height: 900 });
+page.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
+// The console of the page, its frames and the engine's worker, into <out>/console-<visit>.txt: what the engine says
+// when a room's game does not load.
+const consoleFile = `${out}/console-${visit}.txt`;
+const keep = (where) => (m) => appendFileSync(consoleFile, `${new Date().toISOString().slice(11, 23)} ${where} ${m.type()}: ${m.text()}\n`);
+page.on('console', keep('page'));
+page.on('worker', (w) => w.on?.('console', keep('worker')));
+// The bytes of the archives of mods over the network, as the browser counts them.
+let bytes = 0;
+let archives = 0;
+page.on('requestfinished', async (request) => {
+  if (!/\/mods\/.*\.big/.test(request.url()))
+    return;
+  const sizes = await request.sizes().catch(() => null);
+  archives += 1;
+  bytes += sizes?.responseBodySize ?? 0;
+  step(`archive ${request.url().split('/').pop()}: ${sizes?.responseBodySize} bytes over the network`);
+});
+const engine = () => page.frames().find((f) => f.url().includes('/engine/'));
+const checksum = () => engine().evaluate(() => window.commanders?.dataChecksum ?? '');
+async function snapshot(name) {
+  await page.screenshot({ path: `${out}/${name}-page.png` });
+  const png = await engine().evaluate(async () => {
+    if (!window.commanders.snapshot)
+      return null;
+    const raw = new Uint8Array(await (await window.commanders.snapshot()).arrayBuffer());
+    let text = '';
+    for (let i = 0; i < raw.length; i += 0x8000)
+      text += String.fromCharCode.apply(null, raw.subarray(i, i + 0x8000));
+    return btoa(text);
+  }).catch(() => null);
+  if (png)
+    writeFileSync(`${out}/${name}.png`, Buffer.from(png, 'base64'));
+}
+
+await page.goto(`${base}/app/`);
+const folderButton = page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true });
+const create = page.getByText('Create one', { exact: true });
+const play = page.getByRole('button', { name: 'PLAY', exact: true });
+await Promise.race([folderButton.waitFor({ timeout: 120000 }), play.waitFor({ timeout: 60000 })]);
+if (await folderButton.isVisible()) {
+  step('pages of the browser: ' + context.pages().map((p) => p.url()).join(', '));
+  await page.screenshot({ path: `${out}/gate-${visit}.png` });
+  await page.setInputFiles('input[type=file]', ZH, { timeout: 120000 });
+  step('folder given');
+}
+const mainMenu = page.getByRole('button', { name: 'MAIN MENU', exact: true });
+await Promise.race([create.waitFor({ timeout: 120000 }), play.waitFor({ timeout: 120000 }), mainMenu.waitFor({ timeout: 120000 })]).catch(async (e) => {
+  await page.screenshot({ path: `${out}/failure-${visit}.png` });
+  console.log((await page.evaluate(() => document.body.innerText)).slice(0, 1500));
+  throw e;
+});
+if (await create.isVisible()) {
+  await create.click();
+  const login = 'mod' + kind + Math.floor(Math.random() * 1e5);
+  const password = 'pw' + Math.random().toString(36).slice(2) + 'Z9';
+  await page.locator('input.input').first().fill(login);
+  await page.locator('input[type=password]').nth(0).fill(password);
+  await page.locator('input[type=password]').nth(1).fill(password);
+  await page.getByRole('button', { name: 'CREATE AND SIGN IN', exact: true }).click();
+  step('signed up as ' + login);
+}
+// The ending of the match of the visit before shows until it is closed.
+if (await mainMenu.isVisible().catch(() => false))
+  await mainMenu.click();
+await play.waitFor({ timeout: 60000 });
+step(`in the lobby, engine ${await checksum()}`);
+// The copy of the game in this browser is not kept in this test: the folder each visit.
+await page.getByRole('button', { name: 'NOT NOW', exact: true }).click().catch(() => {});
+
+step('File System Access of the browser itself: ' + await page.evaluate(() => window.__nativePicker) + ', navigator.brave: ' + await page.evaluate(() => !!navigator.brave));
+// The card of the mod.
+await page.getByRole('button', { name: 'MODS', exact: true }).click();
+await page.locator('.cols-mods.list-row', { hasText: game.name }).click();
+await page.waitForTimeout(3000);
+await page.screenshot({ path: `${out}/card-${visit}.png` });
+const card = page.locator('section.side-card');
+step('card: ' + (await card.innerText()).split('\n').slice(-6).join(' | '));
+
+async function finish() {
+  writeFileSync(`${out}/bytes-${visit}.txt`, `${archives} archive requests, ${bytes} bytes over the network\n`);
+  step(`${visit} visit: ${archives} archive requests, ${bytes} bytes of archives over the network`);
+  await (browser ?? context).close();
+  process.exit(0);
+}
+if (kind === 'other') {
+  // No mods here: the note says why, the download is off, and so is the JOIN of a room of the mod.
+  step('download button enabled: ' + await card.getByRole('button', { name: /DOWNLOAD AND PLAY/ }).isEnabled());
+  await page.getByRole('button', { name: 'PLAY', exact: true }).click();
+  const room = page.locator('.cols-rooms.list-row', { hasText: game.tag }).first();
+  if (await room.count()) {
+    await room.click();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${out}/room-card-${visit}.png` });
+    const join = page.locator('section.side-card button.primary');
+    const note = (await page.locator('section.side-card .note-box').innerText()).replace(/\n/g, ' ');
+    step(`room card: join "${await join.innerText()}" enabled ${await join.isEnabled()}; ${note}`);
+  }
+  await finish();
+}
+const started = Date.now();
+const download = card.getByRole('button', { name: /DOWNLOAD AND PLAY/ });
+if (await download.isVisible().catch(() => false)) {
+  await download.click();
+  // Brave without its setting: the steps to turn it on, and nothing downloads.
+  const help = page.getByRole('dialog', { name: /File System Access in Brave/ });
+  if (await help.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
+    await page.screenshot({ path: `${out}/brave-help-${visit}.png` });
+    step('pop-up: ' + (await help.innerText()).replace(/\n/g, ' | '));
+    await help.getByRole('button', { name: 'CHECK AGAIN' }).click();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: `${out}/brave-help-still-off-${visit}.png` });
+    step('after CHECK AGAIN: ' + (await help.innerText()).split('\n').filter((l) => /Still off/.test(l)).join(''));
+    await page.waitForTimeout(5000);
+    await finish();
+  }
+  // A small mod can be downloaded before its DOWNLOADING line is seen: either will do.
+  const ready = card.getByRole('button', { name: new RegExp(`PLAY ${escape(TAG)}`) });
+  await Promise.any([page.getByText(`DOWNLOADING ${TAG}`).waitFor({ timeout: 60000 }), ready.waitFor({ timeout: 60000 })]);
+  await page.screenshot({ path: `${out}/downloading-${visit}.png` });
+  // A big mod (Revolution's 4 GB) downloads for minutes on a busy machine: the wait goes on while its archives keep
+  // arriving, and fails 150 s after the last one (or the start) without the button.
+  for (let seen = archives, since = Date.now(); ;) {
+    if (await ready.waitFor({ timeout: 10000 }).then(() => true, () => false))
+      break;
+    if (archives !== seen) {
+      seen = archives;
+      since = Date.now();
+    } else if (Date.now() - since > 150000) {
+      throw new Error(`no PLAY ${TAG} 150 s after the last archive (${archives} archives, ${bytes} bytes)`);
+    }
+  }
+  step(`downloaded and checked in ${((Date.now() - started) / 1000).toFixed(0)} s`);
+}
+await card.getByRole('button', { name: new RegExp(`PLAY ${escape(TAG)}`) }).waitFor({ timeout: 120000 });
+await page.screenshot({ path: `${out}/ready-${visit}.png` });
+step('card: ' + (await card.innerText()).split('\n').slice(-5).join(' | '));
+
+// A room of the mod with a bot: the engine loads again with the kept archives, then the match.
+await card.getByRole('button', { name: new RegExp(`PLAY ${escape(TAG)}`) }).click();
+const form = page.locator('form.side-card');
+await form.locator('input.input').first().fill(`${MOD} ${visit}`);
+await form.locator('button.primary').click();
+await page.getByRole('button', { name: '+ Bot' }).first().waitFor({ timeout: 60000 });
+await page.screenshot({ path: `${out}/room-loading-${visit}.png` });
+// The engine's own log (the #log of its page) goes to engine-log-<visit>.txt when the room's game does not load.
+await page.waitForFunction(() => !document.body.innerText.includes('LOADING THE GAME OF THE ROOM'), null, { timeout: 120000 })
+  .catch(async (e) => {
+    const log = await engine()?.evaluate(() => document.getElementById('log')?.textContent ?? '').catch(() => '');
+    writeFileSync(`${out}/engine-log-${visit}.txt`, log || '(no log of the engine)\n');
+    throw e;
+  });
+step(`engine of the room: ${await checksum()}`);
+await page.getByRole('button', { name: '+ Bot' }).first().click();
+await page.waitForFunction(() => !document.body.innerText.includes('Cannot play'), null, { timeout: 60000 }).catch(() => step('still cannot play'));
+await page.waitForTimeout(1500);
+await page.screenshot({ path: `${out}/room-${visit}.png` });
+await page.getByRole('button', { name: 'START THE MATCH', exact: true }).click();
+await page.waitForFunction(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true, null, { timeout: 120000 })
+  .then(() => step(`the match of ${MOD} shows`), (e) => step('no match: ' + e.message.split('\n')[0]));
+// The strings once the match's screen has drawn them: counted again every 2 s until the count holds (at least 6 s in,
+// at most 40 s), whatever the speed of the game.
+let strings = null;
+for (let since = Date.now(), last = -1; Date.now() - since < 40000; last = strings?.missing ?? -1) {
+  await page.waitForTimeout(2000);
+  strings = await missingStrings();
+  if (strings && strings.missing === last && Date.now() - since >= 6000)
+    break;
+}
+if (!strings)
+  console.log(`FAIL ${visit}: no memory of the engine to count its strings in`);
+else {
+  writeFileSync(`${out}/missing-${visit}.txt`, strings.labels.join('\n') + '\n');
+  const held = table ? new Set(table.labels) : null;
+  const lost = held ? strings.labels.filter((l) => held.has(l.toLowerCase())) : [];
+  step(`strings: ${strings.missing} MISSING in the engine, ${strings.labels.length} labels` +
+    (held ? `, ${lost.length} of them in ${MOD}'s table (${table.file}, ${table.count} labels)` : ', no table of the mod given') +
+    `; table labels ${JSON.stringify(strings.table)}`);
+  if (strings.missing > MISSING_MAX)
+    console.log(`FAIL ${visit}: ${strings.missing} MISSING strings in the engine, more than ${MOD}'s own ${MISSING_MAX}`);
+  if (lost.length)
+    console.log(`FAIL ${visit}: the engine misses ${lost.length} labels that ${MOD}'s ${table.file} holds: ${lost.slice(0, 8).join(', ')}`);
+  for (const [label, n] of Object.entries(strings.table))
+    if (!n)
+      console.log(`FAIL ${visit}: ${label} of ${MOD}'s ${table.file} is not in the engine's string table`);
+}
+await snapshot(`match-${visit}`);
+await engine().evaluate(() => window.commanders.leaveMatch({ surrender: true })).catch(() => {});
+await mainMenu.waitFor({ timeout: 60000 }).catch(() => step('no ending of the match shown in 60 s'));
+await page.screenshot({ path: `${out}/results-${visit}.png` });
+writeFileSync(`${out}/bytes-${visit}.txt`, `${archives} archive requests, ${bytes} bytes over the network\n`);
+step(`${visit} visit: ${archives} archive requests, ${bytes} bytes of archives over the network`);
+if (browser)
+  await browser.close();
+else
+  await context.close();

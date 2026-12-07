@@ -1,0 +1,5 @@
+# bench-gfx-p15-v2: the camera on the melee of record-melee.sh, the middle of the starts of Destruction Station 2118 2089,
+# at the camera height of the benchmark (cameraHeight 300) and the default zoom, turning slowly around the middle.
+# seconds x y zoom yaw pitch
+0    2118 2089 1.00   0 -1
+120  2118 2089 1.00 180 -1

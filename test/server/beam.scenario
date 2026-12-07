@@ -1,0 +1,11 @@
+# The test of the beams with no object (moves.sh with SCENARIO=beam.scenario): the Particle Uplink Cannon of slot 0 fires
+# 450 towards the middle of the starts, as its button would, its power made ready; the report tells the beams that the
+# clients were sent: started, moved, narrowed, ended. Coordinates from the start: x towards the middle, y to its left.
+origin start
+object AmericaCommandCenter -600 450 0 0 1 0 -1 1 0 -
+object AmericaPowerPlant -600 -250 0 0 1 0 -1 2 0 -
+object AmericaPowerPlant -600 -350 0 0 1 0 -1 3 0 -
+object AmericaPowerPlant -500 -350 0 0 1 0 -1 4 0 -
+object AmericaPowerPlant -500 -250 0 0 1 0 -1 5 0 -
+object AmericaParticleCannonUplink -300 -300 0 0 1 0 -1 6 0 -
+power 8 AmericaParticleCannonUplink 450 0 40

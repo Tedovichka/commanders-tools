@@ -1,0 +1,28 @@
+# The staging stand of Commanders Online (staging.commanders-online.net) in a virtual machine of its own
+# (~/commanders-staging-vm): its lobby with the site and its game node, as the VPS and the game node are for the live site.
+# A rootless container that sees only ~/commanders-staging-vm/run: the machine reaches the internet and nothing of the
+# local network or of the host (run/firewall.nft); the host reaches it by ssh and its lobby on the local ports of PublishPort,
+# which the tunnel commanders-staging serves. Processors and memory: see run/start.sh.
+[Unit]
+Description=Commanders Online staging stand (lobby and game node), in its virtual machine
+
+[Container]
+Image=localhost/commanders-vm:1
+ContainerName=commanders-staging-vm
+AddDevice=/dev/kvm
+AddCapability=NET_ADMIN
+DNS=1.1.1.1
+DNS=9.9.9.9
+PublishPort=127.0.0.1:2223:2222
+PublishPort=127.0.0.1:5180:5180
+Volume=%h/commanders-staging-vm/run:/vm:Z
+Exec=/vm/start.sh
+StopTimeout=120
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStopSec=150
+
+[Install]
+WantedBy=default.target

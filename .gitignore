@@ -1,0 +1,17 @@
+# The results of test runs stay on the machines that made them.
+runs/
+*.log
+# Python and macOS leftovers.
+__pycache__/
+*.pyc
+.DS_Store
+# Never in the repository: kits, game files, databases, keys.
+*.tar.xz
+*.big
+*.db
+*.pfx
+*.pem
+*key*
+# Built from probe.cpp by probe/build.sh.
+probe/probe
+AGENTS-PRIVATE.md
