@@ -14,7 +14,9 @@
 # The parts go from the kit as the suite unpacked it (test-kits; unpacked once if not there), as a tar:
 # - site: the VPS, ~/commanders-server. They go into ~/commanders-server/.incoming/<kit> while the lobby runs, then
 #   into place in a moment as hard links (cp -alf puts a new file in place of the old one, so the running lobby keeps its
-#   own). Then the lobby restarts, in a few seconds, its database copied first; its matches go on. The engine pages, the
+#   own), and the lobby restarts at once, in the same call, its database copied first; its matches go on. Until it is up
+#   again, the lobby of before serves the new site and sends the pages of before that connect away, but for a player
+#   whose match starts or runs (LobbyHub, SiteBuild): the shorter, the better. The engine pages, the
 #   patch (site/patch/<version>, kits of after 10 Nov 2026) and the mods (site/mods/<id>/<version>) of before stay on
 #   the site beside the new, for the matches that play them.
 # - node: the game node, /srv/commanders-node, which serves no site.
@@ -188,23 +190,26 @@ site_upload() {
 		|| { echo "the parts of $NAME did not arrive whole on the VPS: nothing changed there" >&2; exit 1; }
 }
 
-# site_swap: the parts into place in a moment, as hard links.
+# site_swap: the parts into place in a moment, as hard links, and the lobby restarted with them in the same call to the
+# VPS, its database copied before: between the two the lobby of before serves the new site (see the top). A site that did
+# not take the kit keeps the lobby running. It waits for no match unless the node has no colors, before anything changes.
 site_swap() {
-	"${VPS[@]}" "cd $STAGE && cp -alf . \$HOME/commanders-server/ && cd \$HOME && rm -rf $STAGE && echo $NAME > \$HOME/commanders-server/.deployed-kit"
-	"${VPS[@]}" "head -1 \$HOME/commanders-server/VERSION.txt | grep -qF '($VER)'" || { echo "the site did not take $NAME: its VERSION.txt is not of it; the lobby was not restarted" >&2; exit 1; }
-	# The players' Linux bundles of the kits before go: each has its version in its name (make-kit.sh, after v220), and
-	# a deploy leaves the old ones. Only the one that index.json names stays, and only when it is there.
-	"${VPS[@]}" 'cd $HOME/commanders-server/site/download 2>/dev/null || exit 0; keep=$(python3 -I -c "import json; i = json.load(open(\"index.json\")); print((i.get(\"linux-app\") or i[\"linux\"])[\"file\"])" 2>/dev/null); [ -n "$keep" ] && [ -f "$keep" ] || exit 0; for f in commanders-online-linux-x86_64*.tar.gz; do [ "$f" = "$keep" ] || { rm -f -- "$f"; echo "removed the old bundle $f"; }; done'
+	[ "$MODE" = hot ] || wait_quiet "the restart of the lobby"
+	"${VPS[@]}" "cp -a \$HOME/commanders-server/data/lobby.db \$HOME/lobby.db.bak-$NAME-\$(date -u +%Y%m%d-%H%M) \
+		&& cd $STAGE && cp -alf . \$HOME/commanders-server/ && cd \$HOME && rm -rf $STAGE && echo $NAME > \$HOME/commanders-server/.deployed-kit \
+		&& { head -1 \$HOME/commanders-server/VERSION.txt | grep -qF '($VER)' || { echo 'the site did not take $NAME: its VERSION.txt is not of it; the lobby was not restarted' >&2; exit 1; }; } \
+		&& systemctl --user restart commanders-lobby"
 }
 
-# site_restart: the lobby with the kit, its database copied first; it waits for no match unless the node has colors.
+# site_restart: until the lobby that site_swap restarted answers, then the rest of the site that may wait.
 site_restart() {
-	[ "$MODE" = hot ] || wait_quiet "the restart of the lobby"
-	"${VPS[@]}" "cp -a \$HOME/commanders-server/data/lobby.db \$HOME/lobby.db.bak-$NAME-\$(date -u +%Y%m%d-%H%M) && systemctl --user restart commanders-lobby"
 	for i in $(seq 1 60); do
 		[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$SITE/api/ping")" = 204 ] && { echo "lobby up after $i s"; break; }
 		sleep 1
 	done
+	# The players' Linux bundles of the kits before go: each has its version in its name (make-kit.sh, after v220), and
+	# a deploy leaves the old ones. Only the one that index.json names stays, and only when it is there.
+	"${VPS[@]}" 'cd $HOME/commanders-server/site/download 2>/dev/null || exit 0; keep=$(python3 -I -c "import json; i = json.load(open(\"index.json\")); print((i.get(\"linux-app\") or i[\"linux\"])[\"file\"])" 2>/dev/null); [ -n "$keep" ] && [ -f "$keep" ] || exit 0; for f in commanders-online-linux-x86_64*.tar.gz; do [ "$f" = "$keep" ] || { rm -f -- "$f"; echo "removed the old bundle $f"; }; done'
 	"${VPS[@]}" 'head -1 $HOME/commanders-server/VERSION.txt'
 	"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_SITE"
 }

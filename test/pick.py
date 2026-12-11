@@ -95,6 +95,7 @@ CASES = {
     'popup-ok': ['logic-script-ui', 'engine-net'],
     'looks': ['logic-looks', 'engine-net'],
     'tpatch-buttons': ['logic-tpatch', 'engine-net', 'lobby-mods'],
+    'deploy-start': ['lobby-web', 'lobby-server'],
     'folder-copy': ['web-page', 'lobby-folder', 'engine-files'],
     'keep': ['web-page', 'lobby-folder', 'engine-files'],
     'map-guard': ['web-page', 'lobby-folder', 'lobby-match'],

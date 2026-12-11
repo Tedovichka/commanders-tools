@@ -537,7 +537,7 @@ ${NATIVE_ENGINE:+Native client: its engine at site/engine/${WEB_ENGINE_COMMIT}/w
 }${NATIVE_LINUX_BUNDLE:+Native client: its Linux bundle for the players at site/download/${LINUX_BUNDLE_NAME} (WebKitGTK inside, glibc 2.35+) from the same commit
 }${ANDROID_LINE:+${ANDROID_LINE}
 }${MAC_LINE:+${MAC_LINE}
-}Packed $(date '+%Y-%m-%d %H:%M') on $(hostname)
+}Packed $(date '+%Y-%m-%d %H:%M')
 Unpack into a folder of its own, see README-server.txt: tar xf ${SERVER_NAME}.tar.xz
 VERSION_EOF
 

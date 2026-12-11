@@ -34,6 +34,8 @@ QA = {
     'worker-command-set': 45, 'paradrop': 50, 'drone-select': 60, 'popup-ok': 45, 'unmanned-enter': 60, 'hijack': 60, 'looks': 90, 'laser-beams': 60, 'laser-beams-webgpu': 80,
     # Not run yet, an estimate: two buttons of the Tedovichka Patch, a minute of the match after them.
     'tpatch-buttons': 120,
+    # Not run yet, an estimate: a match of two started through a change of the site, the lobby restarted in it.
+    'deploy-start': 120,
     'resize-match': 60,
     # Not run yet, an estimate: the download of the recording (25 MB), its 118 s and the engine's starts around it.
     'bench-local': 300,
@@ -62,7 +64,7 @@ QA_BY_NAME |= {'worker-command-set'}
 # bench-quick only by name: the client's frames in the benchmark of the settings for a list of settings, a measurement
 # (QA_BENCH_RUNS, QA_VIEWPORT), on a stand of its own.
 QA_BY_NAME |= {'bench-quick', 'bench-profile'}
-OWN_STAND = {'server-dies', 'lobby-restart', 'lobby-restart-ended', 'node-away', 'network-stall', 'network-drop'}
+OWN_STAND = {'server-dies', 'lobby-restart', 'lobby-restart-ended', 'node-away', 'network-stall', 'network-drop', 'deploy-start'}
 # The settings of a case's own stand beyond the short timers. The network cases cut the page for the server's timeout
 # and 5 s; the page then needs 5-10 s to take the player back (the banner, then its rejoin), which a rejoin window of
 # 20 s from the moment he went silent does not leave: he would be counted out by the test's own timer.

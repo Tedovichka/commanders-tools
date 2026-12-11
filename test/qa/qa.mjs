@@ -19,7 +19,7 @@
 // case expects of a timer comes from the server.cfg of its match (serverCfg), the scripted waits are seconds, not
 // minutes (IDLE), and screenshots are taken only once a case has a finding (QA_SHOTS=all: always).
 import { chromium } from 'playwright';
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const [caseName, base, out] = process.argv.slice(2);
@@ -2196,6 +2196,89 @@ const cases = {
 			return;
 		}
 		await afterOutage(p, t0, 'the lobby restart');
+	},
+	// A deploy around a match (own stand): the site gets a new build of the lobby's page as the host presses START, and
+	// both pages look at the site at that moment (as a page does when it comes to the front), then the lobby restarts
+	// with it while the match runs. The pages must play the match on, keep the lobby through the restart, and load the
+	// new build only after the match; the game server must see both players (no "nobody joined"). On a stand the match
+	// starts within 0.3 s, so the look lands in the match: the start itself is held by the lobby's frontend.test.ts.
+	async 'deploy-start'() {
+		const host = await newPlayer('host');
+		const guest = await newPlayer('guest');
+		await createRoom(host, 0);
+		await joinRoom(guest, `qa ${caseName} host`);
+		// The stand's kit is a copy of hard links of the kit (stand.sh): the page is written as a new file, not over the
+		// one that the kit and the other stands share.
+		const app = `${process.env.QA_STAND}/kit/site/app`;
+		const page = readFileSync(`${app}/index.html`, 'utf8');
+		const script = page.match(/\/app\/assets\/(index-[^"']+)\.js/)[1];
+		copyFileSync(`${app}/assets/${script}.js`, `${app}/assets/${script}-next.js`);
+		unlinkSync(`${app}/index.html`);
+		writeFileSync(`${app}/index.html`, page.replace(`${script}.js`, `${script}-next.js`));
+		step('the site has a new build of the lobby page', { build: `${script}-next` });
+		const loads = { host: 0, guest: 0 };
+		for (const p of [host, guest])
+			p.page.on('framenavigated', (frame) => { if (frame === p.page.mainFrame()) loads[p.name]++; });
+		// What the page sees then: its visibility, the build that /app/index.html names, the engine's state.
+		const lookAtSite = (p) => p.page.evaluate(async () => {
+			document.dispatchEvent(new Event('visibilitychange'));
+			const site = await fetch(`/app/index.html?build=${Date.now()}`, { cache: 'no-store' }).then((r) => r.text()).catch(() => '');
+			const engine = document.querySelector('iframe.engine')?.contentWindow?.commanders;
+			return { visibility: document.visibilityState, site: (site.match(/index-[^"']+\.js/) || [''])[0],
+				page: document.querySelector('script[type="module"][src*="/assets/index-"]')?.getAttribute('src') || '', engine: engine?.state ?? null };
+		}).catch((error) => ({ error: error.message.split('\n')[0] }));
+		const looking = (async () => {
+			await host.page.waitForTimeout(300);
+			const [h, g] = await Promise.all([lookAtSite(host), lookAtSite(guest)]);
+			step('both pages looked at the site during the start', { host: h, guest: g });
+		})();
+		await startAndShow(host);
+		await looking;
+		const guestShown = await until(guest, 'the match on the guest', () => guest.page.evaluate(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true), 120);
+		step('both in the match', { guestSeconds: guestShown, loads: { ...loads } });
+		if (loads.host || loads.guest)
+			finding(`a page loaded again while its match started: ${JSON.stringify(loads)}`);
+		await host.page.waitForTimeout(IDLE);
+		const t0 = Date.now();
+		try {
+			const said = execFileSync('distrobox-host-exec', ['bash', process.env.QA_RESTART_LOBBY, process.env.QA_STAND, new URL(base).port]).toString().trim();
+			step('the lobby started again with the new build', { seconds: (Date.now() - t0) / 1000, exitSeconds: lobbyExit(said), said });
+		} catch (error) {
+			finding(`the lobby could not be started again: ${error.message.split('\n')[0]}`);
+			await finish([host, guest]);
+			return;
+		}
+		const end = await follow(host, t0, 120, 20);
+		step('after the restart', { ...end.times, seen: end.seen, notices: end.notices, last: end.last, loads: { ...loads } });
+		if (loads.host || loads.guest)
+			finding(`a page loaded again during its match: ${JSON.stringify(loads)}`);
+		const nobody = serverLines(host, /nobody joined/);
+		if (nobody.length)
+			finding(`the game server says nobody joined: ${nobody[0]}`);
+		// The end: the pages load the new build as soon as the match is over (before its results), so the end is read on
+		// the game server and on the pages' builds, and the lobby after the folder that a loaded page asks for again.
+		await surrender(guest);
+		const over = await until(host, 'game over on the game server', async () => serverLines(host, /game over/).length > 0, 60);
+		const onNext = (p) => p.page.evaluate((next) => [...document.scripts].some((s) => (s.getAttribute('src') || '').includes(next)),
+			`${script}-next`).catch(() => false);
+		const next = {};
+		for (const p of [host, guest])
+			next[p.name] = await until(p, `${p.name}: the new build after the match`, () => onNext(p), 60);
+		step('after the match', { gameOverSeconds: over, newBuildSeconds: next, loads: { ...loads } });
+		for (const p of [host, guest]) {
+			if (next[p.name] === null)
+				continue;
+			const gate = await p.page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 30000 }).then(() => true).catch(() => false);
+			if (gate)
+				await p.page.setInputFiles('input[type=file]', ZH);
+			// The loaded page shows the match's results again: MAIN MENU, then the games.
+			const results = await until(p, `${p.name}: the results of the match on the new build`, () => p.page.getByRole('button', { name: 'MAIN MENU', exact: true }).isVisible(), 60);
+			if (results !== null)
+				await p.page.getByRole('button', { name: 'MAIN MENU', exact: true }).click();
+			const games = await until(p, `${p.name}: the games of the lobby on the new build`, async () => (await look(p)).games, 60);
+			step(`${p.name} in the lobby of the new build`, { folderAgain: gate, resultsSeconds: results, seconds: games });
+		}
+		await finish([host, guest]);
 	},
 	// The lobby restarts just after a match ended, while its server may still run, and the player starts a new match
 	// at once: the new one must not get a port that server still holds.
