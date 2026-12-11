@@ -49,7 +49,8 @@ function save() {
 }
 
 // WebGL on ANGLE over the driver's OpenGL; the case of the renderer needs WebGPU too, on Vulkan.
-const browser = await chromium.launch({ channel: 'chromium', headless: true, args: caseName === 'renderer-change' || caseName === 'laser-beams-webgpu'
+// QA_CHANNEL=chrome and QA_BROWSER_ARGS (one string): another browser and its flags, as for a GPU on Metal without Vulkan.
+const browser = await chromium.launch({ channel: process.env.QA_CHANNEL || 'chromium', headless: true, args: process.env.QA_BROWSER_ARGS ? process.env.QA_BROWSER_ARGS.split(' ') : caseName === 'renderer-change' || caseName === 'laser-beams-webgpu' || caseName === 'gla-build-webgpu'
 	? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--autoplay-policy=no-user-gesture-required']
 	: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required'] });
 
@@ -363,14 +364,28 @@ async function pickChoice(scope, label, name, options = {}) {
 }
 
 /** The room of the player on the map with bots; returns when START can be pressed. */
-async function createRoom(p, bots, army = 'China', map = MAP) {
+async function createRoom(p, bots, army = 'China', map = MAP, game = process.env.QA_GAME, choices = {}) {
 	const page = p.page;
 	if (await page.getByRole('button', { name: 'PLAY', exact: true }).count())
 		await page.getByRole('button', { name: 'PLAY', exact: true }).click();
 	await page.getByRole('button', { name: 'CREATE LOBBY', exact: true }).click();
 	const form = page.locator('form.side-card');
 	await form.locator('input.input').first().fill(`qa ${caseName} ${p.name}`);
+	// QA_GAME="Zero Hour 1.04", or the case's game: the game of the room, by its name in the picker (the Community Patch
+	// by default).
+	if (game) {
+		await form.locator('.game-picker-button').click();
+		await form.locator('.game-picker-option', { hasText: game }).first().click();
+		await page.waitForTimeout(500);
+	}
 	await pickMap(page, form, map);
+	// Choices of the form by the label of their group and of the option, as { 'Fog of war': 'Off' }.
+	for (const [group, option] of Object.entries(choices)) {
+		await form.getByRole('radiogroup', { name: group, exact: true }).first().getByRole('radio', { name: option, exact: true }).click();
+		step(`${p.name} chose ${group}: ${option}`);
+	}
+	if (Object.keys(choices).length)
+		await form.screenshot({ path: `${out}/${p.name}-room-form.png` }).catch(() => {});
 	await form.locator('button.primary').click();
 	await page.getByRole('button', { name: '+ Bot' }).first().waitFor({ timeout: 30000 });
 	await pickArmy(page, army);
@@ -1059,6 +1074,178 @@ async function laserBeams(renderer) {
 	const t1 = await surrender(p);
 	await watchEnd(p, t1, 60);
 	await backToLobby(p);
+	await finish([p]);
+}
+
+
+/** The case of GLA structures under construction on a renderer: see 'gla-build'. */
+async function glaBuild(renderer) {
+	const TRACE = '/tmp/gla-build.trace';
+	const ACTIONS = '/tmp/gla-build.actions';
+	const p = await newPlayer('qa', { engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+	if (renderer !== 'WebGL 2' && await pickRenderer(p, renderer) === null) {
+		await finish([p]);
+		return;
+	}
+	await createRoom(p, 1, 'GLA', 'tournament-desert');
+	const actions = ['3s select GLAInfantryWorker', '3.5s button Command_ConstructGLABarracks'].join('\n') + '\n';
+	await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)), [ACTIONS, actions]);
+	await startAndShow(p);
+	const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+		const data = await window.commanders.readEngineFile(path).catch(() => null);
+		return data ? new TextDecoder().decode(data) : '';
+	}, TRACE).catch(() => '') ?? '').split('\n');
+	await until(p, 'the barracks button pressed (trace)', async () => (await readTrace()).some((l) => / ACTION button name=/.test(l)), 60);
+	const pressed = (await readTrace()).find((l) => / ACTION button name=/.test(l)) ?? '';
+	step('the barracks button', { pressed: pressed.slice(0, 200) });
+	// The place of the barracks: a click beside the command center, which the camera starts at.
+	const box = await p.page.locator('iframe.engine').boundingBox();
+	await p.page.waitForTimeout(500);
+	await p.page.mouse.click(box.x + box.width / 2 + box.width * 0.18, box.y + box.height / 2 + box.height * 0.12);
+	// Pictures of the engine itself (commanders.snapshot) while the barracks rises, every 2 s for 40 s.
+	for (let i = 0; i < 20; i++) {
+		await p.page.waitForTimeout(2000);
+		const png = await engineFrame(p).evaluate(async () => {
+			const blob = await window.commanders.snapshot();
+			return await new Promise((resolve) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(String(reader.result).split(',')[1]);
+				reader.readAsDataURL(blob);
+			});
+		}).catch(() => null);
+		if (png)
+			writeFileSync(`${out}/${p.name}-build-${String(i).padStart(2, '0')}.png`, Buffer.from(png, 'base64'));
+	}
+	const lines = await readTrace();
+	writeFileSync(`${out}/gla-build.trace`, lines.join('\n'));
+	const barracks = lines.filter((l) => / DRAW id=\d+ t=GLABarracks /.test(l));
+	step('the barracks in the trace', { draws: barracks.length, first: (barracks[0] ?? '').slice(0, 220), last: (barracks.at(-1) ?? '').slice(0, 220) });
+	if (!barracks.length)
+		finding(`${renderer}: no GLABarracks was drawn`);
+	const engineLog = await engineFrame(p)?.evaluate(() => {
+		const view = document.getElementById('log');
+		return view ? Array.from(view.children, (line) => (line.className === 'error' ? '! ' : '') + line.textContent).join('\n') + '\n' : '';
+	}).catch(() => '') ?? '';
+	writeFileSync(`${out}/${p.name}-engine.log`, engineLog);
+	const t1 = await surrender(p);
+	await watchEnd(p, t1, 60);
+	await finish([p]);
+}
+
+/** The buttons of the Tedovichka Patch: Board Evenly puts the scenario's nine Rebels into its two Technicals and its
+ * Battle Bus, three in each (PASSENGERS of the trace); Lock Queue on the command center makes it build workers on and on
+ * from one order (WATCHN of the workers). The engine's pictures show the bar with each button. */
+async function tpatchButtons() {
+	const TRACE = '/tmp/tpatch-buttons.trace';
+	const ACTIONS = '/tmp/tpatch-buttons.actions';
+	const p = await newPlayer('qa', { engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+	// The room shows everything and its money never runs out: the bot's command center is drawn unshrouded, and the
+	// money of the bar stays at 1 000 000 (the picture lock-bar).
+	await createRoom(p, 1, 'GLA', 'tournament-desert', 'Tedovichka Patch', { 'STARTING CASH': '∞', 'FOG OF WAR': 'Off' });
+	const actions = ['2s passengers GLAVehicleTechnicalChassisOne', '2s passengers GLAVehicleBattleBus', '2s watchcount GLAInfantryWorker',
+		'2s passengers StanApartment01',
+		'3s selectall GLAInfantryRebel', '3.2s selectadd GLAVehicleTechnicalChassisOne', '3.4s selectadd GLAVehicleBattleBus',
+		'6s button Command_BoardEvenly', '20s select GLACommandCenter', '20.5s button Command_ConstructGLAWorker',
+		'21s button Command_LockQueue',
+		'24s selectall GLAInfantryTunnelDefender', '27s button Command_GarrisonEvenly', '28s garrisonat StanApartment01',
+		'31s progress GLABarracks', '31s selectall GLABarracks', '33s button Command_ConstructGLAInfantryRebel',
+		'33.3s button Command_ConstructGLAInfantryRebel', '33.6s button Command_ConstructGLAInfantryRebel',
+		'33.9s button Command_ConstructGLAInfantryRebel'].join('\n') + '\n';
+	await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)), [ACTIONS, actions]);
+	await startAndShow(p);
+	const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+		const data = await window.commanders.readEngineFile(path).catch(() => null);
+		return data ? new TextDecoder().decode(data) : '';
+	}, TRACE).catch(() => '') ?? '').split('\n');
+	const picture = async (name) => {
+		const png = await engineFrame(p).evaluate(async () => {
+			const blob = await window.commanders.snapshot();
+			return await new Promise((resolve) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(String(reader.result).split(',')[1]);
+				reader.readAsDataURL(blob);
+			});
+		}).catch(() => null);
+		if (png)
+			writeFileSync(`${out}/${p.name}-${name}.png`, Buffer.from(png, 'base64'));
+	};
+	await until(p, 'infantry and vehicles selected (trace)', async () => (await readTrace()).some((l) => / ACTION selectadd t=GLAVehicleBattleBus /.test(l)), 60);
+	await p.page.waitForTimeout(1000);
+	await picture('board-bar');
+	await until(p, 'Board Evenly pressed (trace)', async () => (await readTrace()).some((l) => / ACTION button name=Command_BoardEvenly /.test(l)), 30);
+	const board = (await readTrace()).find((l) => / ACTION button name=Command_BoardEvenly /.test(l)) ?? '';
+	step('Board Evenly', { pressed: board.slice(0, 200) });
+	if (!/ shown=1 enabled=1/.test(board))
+		finding(`the bar of infantry and vehicles has no enabled Board Evenly: ${board.slice(0, 200)}`);
+	// The Rebels walk to their vehicles: the last count of each vehicle, 12 s after the order.
+	await p.page.waitForTimeout(12000);
+	const seats = {};
+	for (const l of await readTrace()) {
+		const m = l.match(/ PASSENGERS id=(\d+) t=(GLAVehicle\S+) n=(\d+)/);
+		if (m)
+			seats[`${m[2]} ${m[1]}`] = Number(m[3]);
+	}
+	step('the passengers of each vehicle', seats);
+	const counts = Object.values(seats);
+	if (counts.length !== 3 || !counts.every((n) => n === 3))
+		finding(`Board Evenly did not put 3 Rebels into each of the 3 vehicles: ${JSON.stringify(seats)}`);
+	await until(p, 'Lock Queue pressed (trace)', async () => (await readTrace()).some((l) => / ACTION button name=Command_LockQueue /.test(l)), 60);
+	const lock = (await readTrace()).find((l) => / ACTION button name=Command_LockQueue /.test(l)) ?? '';
+	step('Lock Queue', { pressed: lock.slice(0, 200) });
+	if (!/ shown=1 enabled=1/.test(lock))
+		finding(`the command center's bar has no enabled Lock Queue: ${lock.slice(0, 200)}`);
+	await p.page.waitForTimeout(1500);
+	await picture('lock-bar');
+	// One order of a worker (3 s each) with the queue locked: workers on and on, at least 6 in 30 s.
+	await p.page.waitForTimeout(30000);
+	const workers = (await readTrace()).filter((l) => / WATCHN t=GLAInfantryWorker /.test(l)).map((l) => Number(l.match(/ n=(\d+)/)[1]));
+	const most = workers.length ? Math.max(...workers) : 0;
+	step('workers from one order with the queue locked', { most, last: workers.at(-1) ?? 0 });
+	if (most < 6)
+		finding(`the locked queue of the command center made ${most} workers in 30 s from one order, not 6 or more`);
+	// Garrison Evenly: the six Tunnel Defenders into the three apartments around the click, two in each.
+	await until(p, 'the Tunnel Defenders selected (trace)', async () => (await readTrace()).some((l) => / ACTION selectall t=GLAInfantryTunnelDefender /.test(l)), 60);
+	await p.page.waitForTimeout(300);
+	await picture('garrison-bar');
+	await until(p, 'Garrison Evenly clicked (trace)', async () => (await readTrace()).some((l) => / ACTION garrisonat /.test(l)), 60);
+	const clicked = (await readTrace()).find((l) => / ACTION garrisonat /.test(l)) ?? '';
+	step('Garrison Evenly', { clicked: clicked.slice(0, 200) });
+	await p.page.waitForTimeout(8000);
+	const houses = {};
+	for (const l of await readTrace()) {
+		// The most each held: the bot, with money that never runs out and no fog of war, may break them later.
+		const m = l.match(/ PASSENGERS id=(\d+) t=StanApartment01 n=(\d+)/);
+		if (m)
+			houses[m[1]] = Math.max(houses[m[1]] ?? 0, Number(m[2]));
+	}
+	step('the soldiers in each apartment', houses);
+	if (Object.keys(houses).length !== 3 || !Object.values(houses).every((n) => n === 2))
+		finding(`Garrison Evenly did not put 2 soldiers into each of the 3 apartments: ${JSON.stringify(houses)} (${clicked.slice(0, 120)})`);
+	// Several barracks selected as one: four Rebels ordered, both barracks build (PROGRESS of each with a production).
+	await p.page.waitForTimeout(6000);
+	const building = new Set();
+	for (const l of await readTrace()) {
+		const m = l.match(/ PROGRESS .* id=(\d+) t=GLABarracks cp=\S+ pp=(\S+)/);
+		if (m && Number(m[2]) > 0)
+			building.add(m[1]);
+	}
+	step('barracks that build from one selection', { barracks: [...building] });
+	if (building.size !== 2)
+		finding(`four Rebels ordered with both barracks selected, ${building.size} of them built`);
+	// Everything seen: the bot's command center, far from the player's start, is drawn without the shroud over it.
+	const centers = new Set();
+	for (const l of await readTrace()) {
+		const m = l.match(/ DRAW id=(\d+) t=(\S*CommandCenter) .* o=0 /);
+		if (m)
+			centers.add(`${m[2]} ${m[1]}`);
+	}
+	step('command centers drawn unshrouded', { centers: [...centers] });
+	if (centers.size < 2)
+		finding(`with the fog of war off, the bot's command center was never drawn unshrouded: ${JSON.stringify([...centers])}`);
+	await picture('end-bar');
+	writeFileSync(`${out}/tpatch-buttons.trace`, (await readTrace()).join('\n'));
+	const t1 = await surrender(p);
+	await watchEnd(p, t1, 60);
 	await finish([p]);
 }
 
@@ -2562,6 +2749,20 @@ const cases = {
 
 	async 'laser-beams-webgpu'() {
 		await laserBeams('WebGPU');
+	},
+
+	/** GLA structures under construction (their scaffold and the rising building) in WebGL 2 and WebGPU: the worker of the
+	 * player builds barracks beside the command center, and the engine's pictures show what the renderer drew. */
+	async 'gla-build'() {
+		await glaBuild('WebGL 2');
+	},
+
+	async 'gla-build-webgpu'() {
+		await glaBuild('WebGPU');
+	},
+
+	async 'tpatch-buttons'() {
+		await tpatchButtons();
 	},
 
 	async 'rider-select'() {

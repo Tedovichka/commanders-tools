@@ -28,6 +28,33 @@ case "$CASE" in
 		'object GLAVehicleCombatBike 110 90 0 0 1 0 -1 3 0 -' \
 		'object GLAInfantryRebel 30 -90 0 0 1 0 -1 4 0 -' \
 		'object GLAInfantryJarmenKell 30 90 0 0 1 0 -1 5 0 -' > "$NEXT" ;;
+	# The Tedovichka Patch: the GLA player's command center, two Technicals (5 seats each), a Battle Bus (8) and nine
+	# Rebels at its start, which its button boards evenly (3 in each), and the command center whose queue it locks.
+	tpatch-buttons) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' \
+		'object GLACommandCenter -260 0 0 0 1 0 -1 1 0 -' \
+		'object GLAVehicleTechnicalChassisOne 60 -120 0 0 1 0 -1 2 0 -' \
+		'object GLAVehicleTechnicalChassisOne 60 0 0 0 1 0 -1 3 0 -' \
+		'object GLAVehicleBattleBus 60 120 0 0 1 0 -1 4 0 -' \
+		'object GLAInfantryRebel -60 -80 0 0 1 0 -1 5 0 -' \
+		'object GLAInfantryRebel -60 -40 0 0 1 0 -1 6 0 -' \
+		'object GLAInfantryRebel -60 0 0 0 1 0 -1 7 0 -' \
+		'object GLAInfantryRebel -60 40 0 0 1 0 -1 8 0 -' \
+		'object GLAInfantryRebel -60 80 0 0 1 0 -1 9 0 -' \
+		'object GLAInfantryRebel -100 -60 0 0 1 0 -1 10 0 -' \
+		'object GLAInfantryRebel -100 -20 0 0 1 0 -1 11 0 -' \
+		'object GLAInfantryRebel -100 20 0 0 1 0 -1 12 0 -' \
+		'object GLAInfantryRebel -100 60 0 0 1 0 -1 13 0 -' \
+		'object GLABarracks -160 -330 0 0 1 0 -1 14 0 -' \
+		'object GLABarracks -160 330 0 0 1 0 -1 15 0 -' \
+		'object StanApartment01 440 -110 0 0 1 0 -1 16 0 -' \
+		'object StanApartment01 440 0 0 0 1 0 -1 17 0 -' \
+		'object StanApartment01 440 110 0 0 1 0 -1 18 0 -' \
+		'object GLAInfantryTunnelDefender 220 -50 0 0 1 0 -1 19 0 -' \
+		'object GLAInfantryTunnelDefender 220 -20 0 0 1 0 -1 20 0 -' \
+		'object GLAInfantryTunnelDefender 220 10 0 0 1 0 -1 21 0 -' \
+		'object GLAInfantryTunnelDefender 250 -50 0 0 1 0 -1 22 0 -' \
+		'object GLAInfantryTunnelDefender 250 -20 0 0 1 0 -1 23 0 -' \
+		'object GLAInfantryTunnelDefender 250 10 0 0 1 0 -1 24 0 -' > "$NEXT" ;;
 	# Three laser Crusaders of the Laser General, powered by a cold fusion plant, 120-135 from a command center that they
 	# attack (ClientTrace forceattack of the case): a beam every 2 s from each.
 	laser-beams|laser-beams-webgpu) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' \

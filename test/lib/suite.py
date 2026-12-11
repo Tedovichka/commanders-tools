@@ -32,6 +32,8 @@ QA = {
     'wait-early': 37, 'wait-kick': 32, 'wait-timeout': 46, 'wait-four': 75, 'wait-times': 70, 'out-watch': 60, 'out-no-second': 60, 'rider-select': 70, 'quick-bots': 25, 'hud-spectator': 420,
     'wait-ui': 45, 'watch-stream': 40,
     'worker-command-set': 45, 'paradrop': 50, 'drone-select': 60, 'popup-ok': 45, 'unmanned-enter': 60, 'hijack': 60, 'looks': 90, 'laser-beams': 60, 'laser-beams-webgpu': 80,
+    # Not run yet, an estimate: two buttons of the Tedovichka Patch, a minute of the match after them.
+    'tpatch-buttons': 120,
     'resize-match': 60,
     # Not run yet, an estimate: the download of the recording (25 MB), its 118 s and the engine's starts around it.
     'bench-local': 300,

@@ -12,6 +12,7 @@ differs from the place's VERSION.txt.
                          site/app (the lobby's app names the engine)
       - lobby's commit:  lobby-server; site: site/ but engine, download, mods and patch
       - patch:           game/patch; site: site/patch
+      - Tedovichka Patch: game/tpatch; site: site/tpatch (its line, which names the patch it is over too)
       - control bar:     site: site/patch (kits of after 10 Nov 2026 keep the bar in the folder of the patch's version,
                          site/patch/<id>/controlbar; before, site/patch/controlbar and site/patch/controlbar-pro-*.json)
       - a mod's version: game/mods/<id>; site: site/mods/<id>, site/mods/index.json
@@ -39,6 +40,7 @@ def parts(text):
     # All of the patch's line: its version, and the cursors that go with it to site/patch (from 10 Nov 2026).
     patch = re.search(r'^(Community Patch.*), in game/patch$', text, re.M)
     bar = re.search(r'^Control bar: (.*), in site/patch/controlbar$', text, re.M)
+    tpatch = re.search(r'^(Tedovichka Patch .*), in game/tpatch', text, re.M)
     mods = dict(re.findall(r'^Mod (\S+) (\S+), data checksum', text, re.M))
     # Where the site has the patch: site/patch/<version> from 10 Nov 2026, site/patch before.
     patch_at = re.search(r'the patch at (site/patch\S*)', text)
@@ -48,6 +50,7 @@ def parts(text):
     mac = re.search(r'^Mac app: sha256 ([0-9a-f]+)', text, re.M)
     return {'game': game and game.group(1), 'lobby': lobby and lobby.group(1),
             'patch': patch and patch.group(1), 'bar': bar and bar.group(1), 'mods': mods,
+            'tpatch': tpatch and tpatch.group(1),
             'patch_at': patch_at and patch_at.group(1), 'android': android and android.group(1),
             'mac': mac and mac.group(1)}
 
@@ -100,10 +103,13 @@ def paths(kit, old_version, place, old_maps=''):
         out += ['lobby-server']
         if site:
             out += [f'site/{n}' for n in sorted(os.listdir(os.path.join(kit, 'site')))
-                    if n not in ('engine', 'download', 'mods', 'patch')]
+                    if n not in ('engine', 'download', 'mods', 'patch', 'tpatch')]
     if new['patch'] != old['patch']:
         changed.append(f'patch {old["patch"]} -> {new["patch"]}')
         out += ['game/patch'] + (['site/patch'] if site else [])
+    if new.get('tpatch') != old.get('tpatch'):
+        changed.append(f'tedovichka patch {old.get("tpatch")} -> {new.get("tpatch")}')
+        out += ['game/tpatch'] + (['site/tpatch'] if site else [])
     # Control Bar Pro goes with the patch, over which it was built; alone when only it changed. Only the site has it. In
     # the folder of the patch's version (kits of after 10 Nov 2026) a new bar is a new version: all of site/patch goes.
     if new['bar'] != old['bar']:

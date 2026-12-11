@@ -52,6 +52,8 @@ PARTS = {
     'logic-contain': ('e', r'(Contain|Parachute|Unmanned|SpecialPower|ObjectStatus|UpgradeSync|Upgrade|CommandSet|ClientTrace)'),
     'logic-looks': ('e', r'(StructureCollapse|JetAIUpdate|FloatUpdate|DeployStyleAIUpdate|HackInternetAIUpdate|BattlePlanUpdate|'
                          r'MissileLauncherBuilding|SpecialAbilityUpdate|GameClient/Drawable\.cpp|ClientTrace)'),
+    # The buttons of the Tedovichka Patch: the production queue, the control bar, the server's orders, its archives.
+    'logic-tpatch': ('e', r'(ProductionUpdate|GUI/ControlBar/|GameLogicDispatch|ClientTrace|^tools/tedovichka-patch/)'),
     # Who may select what: Object::isSelectable, the drones that SlavedUpdate keeps, the client's selection.
     'logic-select': ('e', r'(GameLogic/Object/Object\.cpp|SlavedUpdate|SelectionXlat|ClientTrace)'),
     # What the scripts of a map show: the popup of a message, the UI that the server's scripts send the clients.
@@ -92,6 +94,7 @@ CASES = {
     'drone-select': ['logic-select', 'engine-net'],
     'popup-ok': ['logic-script-ui', 'engine-net'],
     'looks': ['logic-looks', 'engine-net'],
+    'tpatch-buttons': ['logic-tpatch', 'engine-net', 'lobby-mods'],
     'folder-copy': ['web-page', 'lobby-folder', 'engine-files'],
     'keep': ['web-page', 'lobby-folder', 'engine-files'],
     'map-guard': ['web-page', 'lobby-folder', 'lobby-match'],

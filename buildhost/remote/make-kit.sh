@@ -389,6 +389,70 @@ for n in indexes:
         f.write(json.dumps(index, indent=1) + "\n")
 print(pid)' "$SERVER/site/patch")"
 echo "site/patch/$PATCH_ID: the patch of this kit"
+# The Tedovichka Patch (games.json: tedovichka-patch): the Community Patch and the archives that the game's
+# tools/tedovichka-patch/build-overlay.py builds over the kit's patch, with the buttons that board infantry evenly and
+# lock a production queue. game/tpatch is the -mod folder of its game servers, game/patch with its English archives;
+# site/tpatch/<id>/ is site/patch/<id>/ with all of its archives, at the address of its version as the patch's. A game
+# tree without the script makes a kit without it. With --built the script comes from the source of the kit's commit
+# (SOURCE_TAR), which has the game's commit exactly; the checkout of build-all may be at another.
+TPATCH_SCRIPT="${SERVER_TREE:-/nonexistent}/tools/tedovichka-patch/build-overlay.py"
+TPATCH_FROM=""
+if [ ! -f "$TPATCH_SCRIPT" ] && [ -n "${SOURCE_TAR:-}" ]; then
+	TPATCH_FROM="$(mktemp -d)"
+	TPATCH_TOP="$(basename "$SOURCE_TAR" -source.tar.gz)"
+	tar -xzf "$SOURCE_TAR" -C "$TPATCH_FROM" "$TPATCH_TOP/tools/tedovichka-patch" 2>/dev/null || true
+	TPATCH_SCRIPT="$TPATCH_FROM/$TPATCH_TOP/tools/tedovichka-patch/build-overlay.py"
+fi
+TPATCH_LINE=""
+if [ -f "$TPATCH_SCRIPT" ]; then
+	TPATCH_OUT="$(mktemp -d)"
+	python3 -I "$TPATCH_SCRIPT" --patch "$PATCH_DIR" --out "$TPATCH_OUT"
+	mkdir -p "$SERVER/game/tpatch" "$SERVER/site/tpatch"
+	cp "$SERVER/game/patch"/* "$SERVER/game/tpatch/"
+	cp "$TPATCH_OUT/550_TedovichkaPatch.big" "$TPATCH_OUT/550_TedovichkaPatch_LangEnglish.big" "$SERVER/game/tpatch/"
+	cp -l "$SERVER/site/patch/$PATCH_ID"/*.big "$SERVER/site/tpatch/"
+	[ -d "$SERVER/site/patch/$PATCH_ID/Data" ] && cp -lR "$SERVER/site/patch/$PATCH_ID/Data" "$SERVER/site/tpatch/"
+	cp "$TPATCH_OUT"/*.big "$SERVER/site/tpatch/"
+	TPATCH_HASH="$(cat "$TPATCH_OUT"/*.big | sha256sum | cut -c1-16)"
+	rm -rf "$TPATCH_OUT"
+	python3 -I -c 'import hashlib, json, os, shutil, sys
+d = sys.argv[1]
+def version(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()[:16]
+names = sorted(n for n in os.listdir(d) if n.lower().endswith(".big"))
+cursors = os.path.join(d, "Data", "Cursors")
+loose = ["Data/Cursors/" + n for n in sorted(os.listdir(cursors))] if os.path.isdir(cursors) else []
+index = {"archives": [{"name": n, "url": n + "?v=" + version(os.path.join(d, n))} for n in names],
+    "sizes": {n: os.path.getsize(os.path.join(d, n)) for n in names + loose}}
+if loose:
+    index["files"] = [{"name": n, "url": n + "?v=" + version(os.path.join(d, n))} for n in loose]
+text = json.dumps(index, indent=1)
+pid = hashlib.sha256(b"index.json\n" + text.encode() + b"\n").hexdigest()[:16]
+target = os.path.join(d, pid)
+os.mkdir(target)
+for n in os.listdir(d):
+    if n != pid:
+        shutil.move(os.path.join(d, n), os.path.join(target, n))
+with open(os.path.join(target, "index.json"), "w") as f:
+    f.write(json.dumps({"version": pid, **index}, indent=1) + "\n")
+for key in ("archives", "files"):
+    if key in index:
+        index[key] = [dict(a, url=pid + "/" + a["url"]) for a in index[key]]
+with open(os.path.join(d, "index.json"), "w") as f:
+    f.write(json.dumps({"version": pid, **index}, indent=1) + "\n")
+print(pid)' "$SERVER/site/tpatch" > "$SERVER/site/tpatch.id"
+	TPATCH_ID="$(cat "$SERVER/site/tpatch.id")"
+	rm -f "$SERVER/site/tpatch.id"
+	TPATCH_LINE="Tedovichka Patch ${TPATCH_HASH} over ${PATCH_VERSION}, in game/tpatch and site/tpatch/${TPATCH_ID}"
+	echo "site/tpatch/$TPATCH_ID: the Tedovichka Patch of this kit"
+else
+	echo "no Tedovichka Patch: the game's source has no tools/tedovichka-patch/build-overlay.py" >&2
+fi
+[ -n "$TPATCH_FROM" ] && rm -rf "$TPATCH_FROM"
 # The mods. inputs/mods/<id>/VERSION names the build of each, and <version>/ there holds its archives, mod.json,
 # maps-<id>.json and mod.ini (what the engine started on the folder hides, tools/mods/mod-manifest.py). For each:
 #   game/mods/<id>/   the archives, mod.json and mod.ini: the -mod folder of the mod's game servers (games.json:
@@ -462,7 +526,8 @@ Game: commit ${GAME_COMMIT} on branch ${GAME_BRANCH}, which names the kit
 Lobby service: commit ${LOBBY_COMMIT}
 ${PATCH_VERSION}${PATCH_CURSORS:+ and its cursors ${PATCH_CURSORS}}, in game/patch
 Control bar: ${CONTROLBAR_LINE}, in site/patch/controlbar
-${MOD_TEXT:-No mods}
+${TPATCH_LINE:+${TPATCH_LINE}
+}${MOD_TEXT:-No mods}
 Browser version: the lobby at site/app, the engine page at site/engine/${WEB_ENGINE_COMMIT} from branch ${WEB_ENGINE_BRANCH}, the patch at site/patch/${PATCH_ID}
 Protocol ${PROTOCOL:-unknown}; the benchmark of the settings: ${BENCH_LINE}
 ${NATIVE_ENGINE:+Native client: its engine at site/engine/${WEB_ENGINE_COMMIT}/windows (CommandersEngine.exe, Windows i686) from the same commit
