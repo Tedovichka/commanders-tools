@@ -181,18 +181,20 @@ def changed(repo, a, b, cache={}):
                 subprocess.run(git + ['cat-file', '-e', f'{b}^{{commit}}']).returncode:
             cache[key] = None
             return None
-        # Each commit as its hash, a NUL, its whole message and a SOH: messages hold any line.
-        log = subprocess.run(git + ['log', '--format=%H%x00%B%x01', f'{a}...{b}'], capture_output=True, text=True).stdout
+        # One git log for the whole range: each commit as STX, its hash, a NUL, its whole message and a SOH, then the names
+        # of its files (merges: those of their dense combined diff, as git show gives them). Messages hold any line.
+        log = subprocess.run(git + ['log', '--format=%x02%H%x00%B%x01', '--name-only', '--diff-merges=dense-combined',
+                                    f'{a}...{b}'], capture_output=True, text=True).stdout
         paths, named = set(), set()
-        for entry in log.split('\x01'):
-            sha, found, message = entry.lstrip('\n').partition('\x00')
+        for entry in log.split('\x02'):
+            sha, found, rest = entry.partition('\x00')
             if not found:
                 continue
+            message, _, files = rest.partition('\x01')
             names = cases_of(message)
             if names:
                 named |= names - {'none'}
             else:
-                files = subprocess.run(git + ['show', '--name-only', '--format=', sha], capture_output=True, text=True).stdout
                 paths |= set(files.split())
         cache[key] = (sorted(paths), named)
     return cache[key]
