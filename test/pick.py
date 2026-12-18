@@ -12,8 +12,8 @@ What it does:
 - The case runs when a changed path falls in one of its parts (PARTS, CASES below), or when it never passed. Changes
   to docs and Markdown run nothing.
 - A changed path that no part names runs unit and det4 (UNKNOWN), and is listed, so that the map can be completed.
-- --native adds det32-wine, native and native-linux; --mods adds mod-<id> of the kit's mods and watch-contra, each by
-  its own parts.
+- --native adds det32-wine, native and native-linux; --mods adds mod-<id> of the kit's mods, watch-contra and the matches
+  of Contra with a scenario (contra-widow-jump, contra-laser-fence), each by its own parts.
 - --run runs the picked cases on the build host: one suite.sh call per tier. --force is kept for the callers.
 Cases run by name only (QA_BY_NAME of suite.py) are not picked: name them to suite.sh yourself.
 """
@@ -58,6 +58,8 @@ PARTS = {
     'logic-select': ('e', r'(GameLogic/Object/Object\.cpp|SlavedUpdate|SelectionXlat|ClientTrace)'),
     # What the scripts of a map show: the popup of a message, the UI that the server's scripts send the clients.
     'logic-script-ui': ('e', r'(InGamePopupMessage|GameClient/InGameUI\.cpp|ScriptEngine/ScriptActions\.cpp|ClientTrace)'),
+    # The checks of special powers at a place and the buildings they put down (sneak attack, laser fences of Contra).
+    'logic-powers': ('e', r'(ActionManager|SpecialPower|BuildAssistant|ClientTrace)'),
     'lobby-web': ('l', r'^web/'),
     'lobby-tests': ('l', r'^tests/'),
     'lobby-mods': ('l', r'^(tools/mods/|src/Lobby\.Server/(games\.json|GameCatalog\.cs|Games\.cs)|web/src/mod[A-Za-z]*\.ts)'),
@@ -78,6 +80,8 @@ CASES = {
     'retaliation': ['engine', 'server-build'],
     'det32-wine': ['engine'],
     'bot-surrender': MATCH, 'bot-lose': MATCH, 'two-reload': MATCH,
+    # MAIN MENU on the results page that waits for the ending: the lobby drops the match (lobby.ts), no banner of it.
+    'surrender-to-lobby': MATCH,
     'network-stall': ['engine-net', 'web', 'lobby-server'],
     'network-drop': ['engine-net', 'web', 'lobby-server'],
     'renderer-change': ['web-device', 'web-page', 'lobby-settings'],
@@ -106,6 +110,8 @@ CASES = {
     'desk-linux': ['native', 'engine-device', 'engine-files', 'lobby-native'],
     'desk-windows': ['native', 'engine-device', 'engine-files', 'lobby-native'],
     'watch-contra': ['lobby-mods', 'engine-files', 'web-page', 'engine-net'],
+    'contra-widow-jump': ['logic-contain', 'engine-net', 'lobby-mods'],
+    'contra-laser-fence': ['logic-powers', 'engine-net', 'lobby-mods'],
     'bench-local': ['engine-net', 'web-page', 'lobby-settings', 'lobby-bench'],
 }
 # Every mod's match runs only when the mods' own code changed (the catalog, the downloads, the mod tooling). A change
@@ -225,7 +231,8 @@ def main():
     cases = {c: parts for c, parts in CASES.items()
              if args.native or c not in ('det32-wine', 'native', 'native-linux', 'desk-linux', 'desk-windows')}
     if not args.mods:
-        cases.pop('watch-contra', None)
+        for case in ('watch-contra', 'contra-widow-jump', 'contra-laser-fence'):
+            cases.pop(case, None)
     else:
         for mod in kit['mods']:
             if MOD_PATHS.get(mod, MOD_PARTS):
@@ -237,7 +244,7 @@ def main():
         for name in names:
             tier_of.setdefault(name, tier)
     tier_of.update({'det32-wine': 'server', 'native': 'full', 'native-linux': 'full', 'desk-linux': 'full', 'desk-windows': 'full',
-                    'watch-contra': 'full'})
+                    'watch-contra': 'full', 'contra-widow-jump': 'full', 'contra-laser-fence': 'full'})
 
     pick, unmapped = {}, set()
     for case, parts in cases.items():

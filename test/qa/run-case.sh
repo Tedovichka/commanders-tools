@@ -108,6 +108,15 @@ case "$CASE" in
 		'slot 1' 'origin start' \
 		'object AmericaCommandCenter -150 0 0 0 1 0 -1 4 0 -' \
 		"object CivilianHighrise01 $((2 * MID - 240)) 0 0 0 0.1 0 -1 5 0 -" > "$NEXT" ;;
+	# Contra X: the Cybernetic General's command center and its Widow at the player's start, the Widow 60 from the start.
+	contra-widow-jump) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' \
+		'object Cybr_AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' \
+		'object Cybr_AmericaVehicleWidow 60 0 0 0 1 0 -1 2 0 -' > "$NEXT" ;;
+	# Contra X: the Laser General's command center at the player's start, rank 3 and the first laser fence of its
+	# promotions, whose shared timer starts ready with the science.
+	contra-laser-fence) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' 'rank 3' \
+		'science SCIENCE_LaserFenceSupport1' \
+		'object Lazr_AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' > "$NEXT" ;;
 	hijack) mkdir -p "$STAND/data/matches"; MID=760; printf '%s\n' 'origin start' 'money 10000' \
 		'object GLACommandCenter -220 0 0 0 1 0 -1 1 0 -' \
 		'object GLAInfantryHijacker 40 40 0 0 1 0 -1 2 0 -' \

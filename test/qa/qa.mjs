@@ -2,7 +2,8 @@
 // engine frame, and every case records what the player sees, when, and whether he gets back to the lobby and to a
 // new match. Runs on the build host in the box commanders-web.
 //   node qa.mjs <case> <lobby url> <out dir>
-// Cases against a bot: bot-surrender (then a second match in the same tab), bot-lose (its scenario is armed by
+// Cases against a bot: bot-surrender (then a second match in the same tab), surrender-to-lobby (MAIN MENU before the
+// lobby's ending came), bot-lose (its scenario is armed by
 // run-qa.sh), chat-line. A victory is the one of the person left in two-surrender and two-close-tab: the scenario of
 // the trace server is for slot 0 only, and no scenario makes a bot lose at once. Two people: room-checks, two-surrender, two-close-tab, two-reload, two-pause,
 // host-leaves. network-stall and network-drop (the network of the page cut 25 s, or QA_CUT_SECONDS, in a match through net-proxy.mjs: it
@@ -394,6 +395,37 @@ async function createRoom(p, bots, army = 'China', map = MAP, game = process.env
 		await page.waitForTimeout(600);
 	}
 	step(`${p.name} made a room on ${map} with ${bots} bots`);
+}
+
+/** The room of the player in Contra X with a bot, as coord-watch-contra.mjs makes it: a browser of newPlayer with
+ * folderAccess gets Contra when the room is made (DOWNLOADING CONTRA, then the engine loads the game of the room) on the
+ * game's own map. The army is the room's own; a scenario of run-case.sh puts what the case needs at the player's start.
+ * Returns when START can be pressed. */
+async function createContraRoom(p) {
+	const page = p.page;
+	if (await page.getByRole('button', { name: 'PLAY', exact: true }).count())
+		await page.getByRole('button', { name: 'PLAY', exact: true }).click();
+	await page.getByRole('button', { name: 'CREATE LOBBY', exact: true }).click();
+	const form = page.locator('form.side-card');
+	await form.locator('.game-picker-button').click();
+	await form.locator('.game-picker-option', { hasText: 'Contra' }).first().click();
+	await form.locator('input.input').first().fill(`qa ${caseName} ${p.name}`);
+	await form.locator('button.primary').click();
+	await page.getByRole('button', { name: '+ Bot' }).first().waitFor({ timeout: 60000 });
+	// A notice of the mod ("Contra X: mod.ini: 404", a kit whose site lacked a file of the mod's index) ends the wait at once.
+	let failed = '';
+	if (await poll(p, async () => {
+		const notice = await page.evaluate(() => [...document.querySelectorAll('.notice')].map((n) => n.innerText).join(' | '));
+		failed = (notice.match(/Contra[^\n|]*(\b[45]\d\d\b|error|fail|cannot|could not)[^\n|]*/i) ?? [''])[0];
+		return failed !== '' || !/DOWNLOADING CONTRA|LOADING THE GAME OF THE ROOM/.test(await page.evaluate(() => document.body.innerText));
+	}, 300) === null)
+		throw new Error(`the room of ${p.name} did not get Contra within 300 s`);
+	if (failed)
+		throw new Error(`the room of ${p.name} did not get Contra: "${failed}"`);
+	await page.getByRole('button', { name: '+ Bot' }).first().click();
+	await poll(p, async () => !(await page.evaluate(() => document.body.innerText.includes('Cannot play'))), 60);
+	await page.waitForTimeout(1500);
+	step(`${p.name} made a room of Contra with a bot`);
 }
 
 /** A guest joins the room of that name from the list of games and presses READY. */
@@ -1389,6 +1421,65 @@ const cases = {
 			if (delay && waitAt === null)
 				finding(`round ${round}: no results page waited for the ending, which came ${delay / 1000} s late`);
 			await backToLobby(p);
+		}
+		await finish([p]);
+	},
+	// Surrender against a bot, then MAIN MENU at once on the results page that waits, before the lobby's ending came (held
+	// 5 s, longer than the live site's 1-3 s): the lobby must not show YOU ARE IN A MATCH, neither before the ending nor
+	// after it. bot-surrender waits for Results and leaves through them, where the match was always dropped. A banner
+	// that shows is pressed (BACK TO THE GAME), as a player did: the match is over, so it must not end in an error.
+	async 'surrender-to-lobby'() {
+		const p = await newPlayer('qa', { delayEnding: true });
+		await createRoom(p, 1);
+		await startAndShow(p);
+		p.matchIds = [p.matchId];
+		await p.page.waitForTimeout(IDLE);
+		p.endingDelayMs = 5000;
+		const t0 = await surrender(p);
+		const toLobby = p.page.locator('.results-wait').getByRole('button', { name: 'MAIN MENU', exact: true });
+		if (await toLobby.waitFor({ timeout: 10000 }).then(() => true).catch(() => false)) {
+			await shot(p, 'results-wait');
+			await toLobby.click();
+			step('MAIN MENU on the results page that waits', { seconds: (Date.now() - t0) / 1000 });
+		} else {
+			finding(`no results page waited for the ending within 10 s after SURRENDER: ${JSON.stringify(await look(p))}`);
+		}
+		// Until well after the held ending came: the lobby, without the banner of a match, the results or a notice.
+		const notices = new Set();
+		let banner = null, results = null, now = null;
+		while ((Date.now() - t0) / 1000 < 15) {
+			now = await look(p);
+			const at = (Date.now() - t0) / 1000;
+			if (now.banner && banner === null) {
+				banner = at;
+				await shot(p, 'banner');
+			}
+			if (now.resultsVisible && results === null)
+				results = at;
+			if (now.notice)
+				notices.add(now.notice.replace(/\n✕$/, ''));
+			await p.page.waitForTimeout(500);
+		}
+		p.endingDelayMs = 0;
+		step('the lobby after the ending', { banner, results, notices: [...notices], last: now });
+		if (banner !== null)
+			finding(`"YOU ARE IN A MATCH" showed ${banner.toFixed(1)} s after SURRENDER and MAIN MENU on the results page that waited`);
+		if (results !== null)
+			finding(`the results showed over the lobby ${results.toFixed(1)} s after SURRENDER, after MAIN MENU on the results page that waited`);
+		if (notices.size)
+			finding(`after MAIN MENU on the results page that waited the page showed the notice "${[...notices].join('" and "')}"`);
+		if (!now?.games)
+			finding(`no list of games (CREATE LOBBY) after the ending: ${JSON.stringify(now)}`);
+		const back = p.page.locator('.banner-rejoin').getByRole('button', { name: 'BACK TO THE GAME', exact: true });
+		if (await back.count()) {
+			await back.click();
+			await p.page.waitForTimeout(3000);
+			const after = await look(p);
+			step('BACK TO THE GAME on the banner of a match that is over', after);
+			if (after.notice)
+				finding(`BACK TO THE GAME on a match that is over said "${after.notice.replace(/\n✕$/, '')}"`);
+			if (after.banner)
+				finding('"YOU ARE IN A MATCH" is still shown after BACK TO THE GAME on a match that is over');
 		}
 		await finish([p]);
 	},
@@ -3658,6 +3749,115 @@ const cases = {
 		if (!(nearer >= MOVED))
 			finding(`the ${FREE} (${free}) did not go to the place of the order: ${Math.round(nearer)} nearer than it was, of ${Math.round(away(before))}`);
 		writeFileSync(`${out}/drone-select.trace`, (await readTrace()).join('\n'));
+		const t1 = await surrender(p);
+		await watchEnd(p, t1, 60);
+		await backToLobby(p);
+		await finish([p]);
+	},
+	// Contra X, the Widow of the Cybernetic General jumps (Command_AmericaVehicleWidowJump): the jump's OCL puts a rider of
+	// its mode into the Widow (RiderChangeContain), whose entry evacuates the old rider, who dies outside within a frame.
+	// No view showed him out: the client destroyed him while he rode, which scuttled the Widow on the client alone, and it
+	// stayed unselectable for the rest of the match (the Laser General's Omega Cannon the same, by its shield). The PICK of
+	// the trace probes what a click at each selectable object picks, every 3 s: the Widow must keep its PICK after the jump.
+	async 'contra-widow-jump'() {
+		const TRACE = '/tmp/contra-widow-jump.trace';
+		const ACTIONS = '/tmp/contra-widow-jump.actions';
+		const WIDOW = 'Cybr_AmericaVehicleWidow';
+		const SETTLE = 150; // frames of the logic after the button: the jump's riders came and went
+		const p = await newPlayer('qa', { folderAccess: true, engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+		await createContraRoom(p);
+		// The jump recharges 20 s from the Widow's creation (SpecialAbilityWidowJump, ReloadTime 20000; at 3 s its button was
+		// at 2 %, readyFrame 620): the press comes at 25 s of the game, the Widow selected again just before. A stand in real
+		// time (REAL_TIME of suite.py): the client counts the recharge in frames of its own, 30 a real second.
+		await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)),
+			[ACTIONS, `2s select ${WIDOW}\n24s select ${WIDOW}\n25s button Command_AmericaVehicleWidowJump\n`]);
+		await startAndShow(p);
+		const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+			const data = await window.commanders.readEngineFile(path).catch(() => null);
+			return data ? new TextDecoder().decode(data) : '';
+		}, TRACE).catch(() => '') ?? '').split('\n');
+		const frameOf = (l) => Number((l.match(/^(\d+) /) ?? [0, -1])[1]);
+		let lines = [];
+		await until(p, 'the button of the jump pressed (ACTION button)', async () => {
+			lines = await readTrace();
+			return lines.some((l) => / ACTION button name=Command_AmericaVehicleWidowJump /.test(l));
+		}, 120);
+		const selected = lines.find((l) => / ACTION select t=Cybr_AmericaVehicleWidow /.test(l)) ?? '';
+		const widow = Number((selected.match(/ id=(\d+)/) ?? [0, 0])[1]);
+		const button = lines.find((l) => / ACTION button name=Command_AmericaVehicleWidowJump /.test(l)) ?? '';
+		const pressed = frameOf(button);
+		const picksOf = (from, to) => lines.filter((l) => frameOf(l) >= from && frameOf(l) < to)
+			.map((l) => [frameOf(l), l.match(/ PICK want=(\d+) got=(\d+)/)]).filter(([, m]) => m)
+			.map(([frame, m]) => ({ frame, want: Number(m[1]), got: Number(m[2]) }));
+		// Two probes of the picks after the jump settled (each probe picks the objects on the screen, the command center too).
+		await poll(p, async () => {
+			lines = await readTrace();
+			return new Set(picksOf(pressed + SETTLE, Infinity).map((k) => k.frame)).size >= 2;
+		}, 60);
+		const before = picksOf(0, pressed).filter((k) => k.want === widow);
+		const after = picksOf(pressed + SETTLE, Infinity);
+		const probes = new Set(after.map((k) => k.frame)).size;
+		const ofWidow = after.filter((k) => k.want === widow);
+		const jumps = serverLines(p, /orders SpecialAbilityWidowJump/).map((l) => l.slice(0, 200));
+		const scenario = serverLines(p, /started from the scenario/).map((l) => l.slice(0, 240));
+		step('the Widow and its jump', { widow, button: button.slice(0, 200), pressed, jumps, scenario, picksBefore: before.length,
+			probesAfter: probes, picksAfter: ofWidow.length, picked: ofWidow.slice(0, 3) });
+		if (!widow)
+			finding(`the player has no ${WIDOW} to select: ${selected || 'no ACTION select'}`);
+		else if (!/ enabled=1 /.test(button))
+			finding(`the button of the Widow's jump was not enabled: ${button.slice(0, 200) || 'not pressed'}`);
+		else if (jumps.length === 0)
+			finding('the server got no SpecialAbilityWidowJump');
+		else if (before.length === 0)
+			finding(`the Widow (${widow}) was never picked before its jump: not on the screen?`);
+		else if (probes < 2)
+			finding(`only ${probes} probes of the picks after the jump`);
+		else if (ofWidow.length === 0 || ofWidow.some((k) => k.got !== widow))
+			finding(`the Widow (${widow}) is not selectable after its jump: ${ofWidow.length} of ${probes} probes picked it`
+				+ (ofWidow.length ? `, got ${ofWidow.map((k) => k.got).join(',')}` : ''));
+		writeFileSync(`${out}/contra-widow-jump.trace`, (await readTrace()).join('\n'));
+		const t1 = await surrender(p);
+		await watchEnd(p, t1, 60);
+		await backToLobby(p);
+		await finish([p]);
+	},
+	// Contra X, a laser fence of the Laser General's promotions (SuperweaponLaserFenceSupport1, SPECIAL_SNEAK_ATTACK of an
+	// OCLSpecialPower without ReferenceObject) from the bar of the general's powers, 200 from the command center: the server
+	// refused every one (ActionManager::canDoSpecialPowerAtLocation found no building to test the placement with), and no
+	// fence came. The power's objects one after the other: Lazr_LaserFenceSpawner, Lazr_LaserFenceDeploy (1.5 s), then
+	// Lazr_LaserFence, counted every frame (WATCHN).
+	async 'contra-laser-fence'() {
+		const TRACE = '/tmp/contra-laser-fence.trace';
+		const ACTIONS = '/tmp/contra-laser-fence.actions';
+		const p = await newPlayer('qa', { folderAccess: true, engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+		await createContraRoom(p);
+		await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)),
+			[ACTIONS, '0s watchcount Lazr_LaserFenceDeploy\n0s watchcount Lazr_LaserFence\n3s power Command_LaserFenceSupport1FromShortcut Lazr_AmericaCommandCenter 200 0\n']);
+		await startAndShow(p);
+		const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+			const data = await window.commanders.readEngineFile(path).catch(() => null);
+			return data ? new TextDecoder().decode(data) : '';
+		}, TRACE).catch(() => '') ?? '').split('\n');
+		let lines = [];
+		const most = (t) => lines.map((l) => l.match(new RegExp(` WATCHN t=${t} n=(\\d+)`))).filter(Boolean)
+			.reduce((n, m) => Math.max(n, Number(m[1])), 0);
+		await until(p, 'the laser fence on the client (WATCHN of Lazr_LaserFenceDeploy or Lazr_LaserFence)', async () => {
+			lines = await readTrace();
+			return most('Lazr_LaserFenceDeploy') > 0 || most('Lazr_LaserFence') > 0;
+		}, 60);
+		// The fence itself after its deployment, a few seconds more.
+		await poll(p, async () => {
+			lines = await readTrace();
+			return most('Lazr_LaserFence') > 0;
+		}, 20);
+		const power = lines.find((l) => / ACTION power /.test(l)) ?? '';
+		const scenario = serverLines(p, /started from the scenario/).map((l) => l.slice(0, 240));
+		step('the laser fence', { power: power.slice(0, 200), scenario, deploy: most('Lazr_LaserFenceDeploy'), fence: most('Lazr_LaserFence') });
+		if (!/ ACTION power name=\S+ known=1 source=[1-9]/.test(power))
+			finding(`the laser fence was not used: ${power || 'no ACTION power in the trace'}`);
+		else if (most('Lazr_LaserFence') === 0)
+			finding(`no Lazr_LaserFence on the client (Lazr_LaserFenceDeploy at most ${most('Lazr_LaserFenceDeploy')})`);
+		writeFileSync(`${out}/contra-laser-fence.trace`, (await readTrace()).join('\n'));
 		const t1 = await surrender(p);
 		await watchEnd(p, t1, 60);
 		await backToLobby(p);

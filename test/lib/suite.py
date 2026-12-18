@@ -34,9 +34,13 @@ QA = {
     'worker-command-set': 45, 'paradrop': 50, 'drone-select': 60, 'popup-ok': 45, 'unmanned-enter': 60, 'hijack': 60, 'looks': 90, 'laser-beams': 60, 'laser-beams-webgpu': 80,
     # Not run yet, an estimate: two buttons of the Tedovichka Patch, a minute of the match after them.
     'tpatch-buttons': 120,
+    # Not run yet, an estimate: Contra downloads into the browser (up to 300 s on a fresh profile), then a minute of a match.
+    'contra-widow-jump': 300, 'contra-laser-fence': 300,
     # Not run yet, an estimate: a match of two started through a change of the site, the lobby restarted in it.
     'deploy-start': 120,
     'resize-match': 60,
+    # Not run yet, an estimate: a match against a bot, SURRENDER, then 15 s in the lobby while the ending is held 5 s.
+    'surrender-to-lobby': 40,
     # Not run yet, an estimate: the download of the recording (25 MB), its 118 s and the engine's starts around it.
     'bench-local': 300,
     # Measurements by name: a run of the quick benchmark is about a minute with the engine's start after it.
@@ -61,6 +65,8 @@ QA_BY_NAME |= {'laser-beams', 'laser-beams-webgpu'}
 # worker-command-set only by name: the NetAuthority test NetAuthorityUpgradeSync holds how the client follows the GLA
 # Worker's toggles between its real and fake buildings (05/11); the case presses them on the command bar of a real match.
 QA_BY_NAME |= {'worker-command-set'}
+# The Contra cases are MOD_CHECKS: --mods adds them to full.
+QA_BY_NAME |= {'contra-widow-jump', 'contra-laser-fence'}
 # bench-quick only by name: the client's frames in the benchmark of the settings for a list of settings, a measurement
 # (QA_BENCH_RUNS, QA_VIEWPORT), on a stand of its own.
 QA_BY_NAME |= {'bench-quick', 'bench-profile'}
@@ -78,6 +84,10 @@ REAL_TIME = {'wait-ui', 'network-stall', 'network-drop', 'wait-early', 'wait-kic
 # bench-quick and bench-profile measure the client's frames: a stand of their own, nothing else in their way. The benchmark
 # of the settings is a recording that the client plays with no game server: bench-local needs none.
 REAL_TIME |= {'bench-quick', 'bench-profile'}
+# contra-widow-jump presses a power whose button the client enables by its own timer: the client's logic steps 30 times a
+# real second and takes the server's ready frame as frames of its own (NetAuthorityEngine toLocal), so at 4 times the
+# real time its button greyed four times as long as the 20 s of its recharge (v341: 29 % at frame 751, ready at 620).
+REAL_TIME |= {'contra-widow-jump'}
 # The release checks (coord-*.mjs) that the cases of qa.mjs do not cover. Left out as duplicates: coord-chat-test
 # (chat-line), coord-room-checks (room-checks), coord-staging-match (bot-surrender, renderer-change). Not here:
 # coord-site-update (needs a second kit), coord-lobby-sizes (pictures only), coord-benchmark-strip and the case
@@ -89,7 +99,10 @@ COORD = {'folder-copy': 3, 'keep': 100, 'renderer-switch': 46, 'renderer-default
 # settings-restart keeps the one thing only a browser shows, an engine that starts again with the settings just saved.
 # The checks of mods, with --mods: a match of each mod of the kit and its second visit (mod-<id>; contra names
 # mod-contra), and WATCH on a match of Contra from a browser without it (watch-contra, when the kit carries Contra).
-MOD_CHECKS = ['watch-contra']
+# contra-widow-jump and contra-laser-fence (qa.mjs) play a match of Contra X with a scenario: a Widow that jumps and stays
+# selectable, a laser fence of the Laser General that the server places. Only with --mods or by name, and only on a kit
+# that carries Contra.
+MOD_CHECKS = ['watch-contra', 'contra-widow-jump', 'contra-laser-fence']
 MOD_ESTIMATE = 120
 COORD_BY_NAME = {'settings-account', 'settings-ui', 'settings-keep', 'download-gate', 'settings-audit'}
 UNIT = {'netauthority': 9, 'lobby': 13, 'engine-page': 3}

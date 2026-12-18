@@ -498,6 +498,11 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 		cp "$MOD_SITE/index.json" "$INDEX_CACHE"
 	fi
 	cp "$MOD_SRC/mod.json" "$MOD_SRC/maps-$MOD_ID.json" "$MOD_SITE/$MOD_VERSION/"
+	# The files of ours that the index lists beside the archives ("files": mod.ini). make-mod-index.py copies them there, but
+	# an index from the cache skips it: every kit after the first build of a mod had no site/mods/<id>/<version>/mod.ini,
+	# and a browser's download of the mod stopped at its 404 ("Contra X: mod.ini: 404"). The live site kept the one of its
+	# first deploy.
+	[ -f "$MOD_GAME/mod.ini" ] && cp "$MOD_GAME/mod.ini" "$MOD_SITE/$MOD_VERSION/"
 	# The index of this build beside its archives, with their addresses from there: a match keeps it while a deploy puts the
 	# next build's at site/mods/<id>/index.json (the lobby's PinnedIndex, hot update of 10 Nov 2026).
 	python3 -I -c 'import json, sys
