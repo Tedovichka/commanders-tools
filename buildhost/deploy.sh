@@ -19,6 +19,8 @@
 #   whose match starts or runs (LobbyHub, SiteBuild): the shorter, the better. The engine pages, the
 #   patch (site/patch/<version>, kits of after 10 Nov 2026) and the mods (site/mods/<id>/<version>) of before stay on
 #   the site beside the new, for the matches that play them.
+#   A small node beside the lobby (remote/local-node-setup.sh), which takes the games first, follows the lobby: once the lobby
+#   restarted, its next color starts from the lobby's kit, and the other drains (local_node).
 # - node: the game node, /srv/commanders-node, which serves no site.
 #   With its colors (remote/node-release.sh; the services of install-node-colors.sh of the kits of after 10 Nov 2026):
 #   the kit goes into releases/<kit>, hard links of the current release with the parts over them, and the color that is
@@ -253,6 +255,40 @@ node_migrate() {
 	"${SSH[@]}" "cd '$KDIR' && tar -cf - -T /tmp/deploy-node.paths | $VM 'sudo systemctl stop commanders-node && bash ~/node-release.sh migrate $NAME'"
 }
 
+# local_node: the small node beside the lobby (remote/local-node-setup.sh), where there is one: its idle color starts from
+# the kit that the lobby runs now, hard links on the same disk, once the lobby restarted with it; then the other color
+# drains. A color that still drains the games of a kit before is waited for (WAIT_MIN), as on the node.
+LOCAL_NODE='NODE_ROOT=/srv/commanders-local-node NODE_UNIT=commanders-local-node'
+local_node() {
+	local waited=0 code state cur idle name
+	"${VPS[@]}" '[ -L /srv/commanders-local-node/current ]' || return 0
+	echo "== local node"
+	"${VPS[@]}" 'cat > ~/node-release.sh' < "$HERE/remote/node-release.sh"
+	state=" $("${VPS[@]}" "$LOCAL_NODE bash ~/node-release.sh state")"
+	cur="$(sed -n 's/.* current=\([a-z]*\).*/\1/p' <<<"$state")"
+	idle="$(sed -n 's/.* idle=\([a-z]*\).*/\1/p' <<<"$state")"
+	[ "$(sed -n "s/.* $cur=\([^ ]*\).*/\1/p" <<<"$state")" = "$NAME" ] && { echo "  it runs $NAME already"; return 0; }
+	"${VPS[@]}" "$LOCAL_NODE bash ~/node-release.sh copy $NAME \$HOME/commanders-server"
+	while :; do
+		code=0
+		"${VPS[@]}" "$LOCAL_NODE bash ~/node-release.sh start $NAME" || code=$?
+		[ "$code" = 0 ] && break
+		[ "$code" = 3 ] && [ "$waited" -lt $((WAIT_MIN * 60)) ] || { echo "the local node did not start $NAME: it keeps the kit before, and drains" >&2; return 1; }
+		sleep 30; waited=$((waited + 30))
+	done
+	name="$("${VPS[@]}" 'sed -n "s/^NODE_NAME=//p" /srv/commanders-local-node/node.env | tail -1')"
+	for i in $(seq 1 30); do
+		if "${VPS[@]}" "journalctl --user -u commanders-lobby --since '-2 min' --no-pager | grep -q 'Node $name-$idle connected'"; then
+			echo "$name-$idle connected to the lobby after $((i * 2)) s"
+			"${VPS[@]}" "$LOCAL_NODE bash ~/node-release.sh switch && $LOCAL_NODE bash ~/node-release.sh gc 2"
+			return 0
+		fi
+		sleep 2
+	done
+	echo "$name-$idle did not connect to the lobby in 60 s: see journalctl -u commanders-local-node@$idle" >&2
+	return 1
+}
+
 node_lines() {
 	sleep 8
 	"${VPS[@]}" "journalctl --user -u commanders-lobby --since '-2 min' --no-pager | grep -o 'Node [a-z0-9-]* \(connected.*build [0-9a-f]*\|drains.*\|runs the game server.*\)' | tail -4"
@@ -260,20 +296,21 @@ node_lines() {
 
 case "$WHERE:$MODE" in
 	site:*)
-		site_upload; site_swap; site_restart ;;
+		site_upload; site_swap; site_restart; local_node || true ;;
 	both:hot)
 		site_upload
 		[ -n "$NODE_SKIP" ] || node_hot
 		site_swap; site_restart
 		[ -n "$NODE_SKIP" ] || vm 'bash ~/node-release.sh switch'
 		"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_NODE"
+		local_node || true
 		node_lines ;;
 	node:hot)
 		[ -n "$NODE_SKIP" ] || { node_hot; vm 'bash ~/node-release.sh switch'; }
 		"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_NODE"
 		node_lines ;;
 	both:migrate)
-		site_upload; site_swap; site_restart
+		site_upload; site_swap; site_restart; local_node || true
 		node_migrate
 		"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_NODE"
 		node_lines ;;
@@ -282,7 +319,7 @@ case "$WHERE:$MODE" in
 		"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_NODE"
 		node_lines ;;
 	both:old)
-		site_upload; site_swap; site_restart
+		site_upload; site_swap; site_restart; local_node || true
 		node_old
 		"${SSH[@]}" "echo $NAME > ~/commanders-kits/$KEEP_NODE"
 		node_lines ;;

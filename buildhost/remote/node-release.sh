@@ -17,10 +17,16 @@
 #                                    before, goes to releases/<kit> with the tar of stdin over it; node.env takes the
 #                                    settings of commanders-node.service, which is disabled; install-node-colors.sh of
 #                                    the kit installs the services of the colors, and blue starts from releases/<kit>.
-# NODE_ROOT and NODE_OWNER name another folder and user, as for a try in a folder of one's own (no sudo for the files).
+#   node-release.sh copy <kit> <folder>
+#                                    the node beside a lobby (remote/local-node-setup.sh): releases/<kit> from the kit that the
+#                                    lobby runs in <folder>, on the same disk, without its site and data; the files that did
+#                                    not change are hard links of the current release (rsync --link-dest).
+# NODE_ROOT and NODE_OWNER name another folder and user, as for a try in a folder of one's own (no sudo for the files);
+# NODE_UNIT the services of the colors, <unit>@blue and <unit>@green (commanders-node).
 set -euo pipefail
 ROOT="${NODE_ROOT:-/srv/commanders-node}"
 OWNER="${NODE_OWNER:-commanders-node}"
+UNIT="${NODE_UNIT:-commanders-node}"
 AS=(sudo -u "$OWNER")
 SUDO=(sudo)
 [ "$OWNER" = "$(id -un)" ] && AS=() && SUDO=()
@@ -28,14 +34,14 @@ SUDO=(sudo)
 other() { [ "$1" = blue ] && echo green || echo blue; }
 current() { readlink "$ROOT/current" 2>/dev/null || true; }
 kit_of() { basename "$(readlink "$ROOT/$1" 2>/dev/null || true)"; }
-active() { systemctl is-active "commanders-node@$1" 2>/dev/null || true; }
+active() { systemctl is-active "$UNIT@$1" 2>/dev/null || true; }
 
 # running <color>: the color runs, or its journal and a failure: a deploy must not go on as if the node were up (v245
 # said nothing of a unit that systemd refused, and the node was down until it was mended by hand).
 running() {
 	[ "$(active "$1")" = active ] && return 0
-	echo "commanders-node@$1 does not run:" >&2
-	sudo journalctl -u "commanders-node@$1" --no-pager -n 15 >&2 || true
+	echo "$UNIT@$1 does not run:" >&2
+	sudo journalctl -u "$UNIT@$1" --no-pager -n 15 >&2 || true
 	exit 1
 }
 
@@ -65,6 +71,21 @@ case "${1:-}" in
 		fi
 		echo "releases/$kit: $(head -1 "$ROOT/releases/$kit/VERSION.txt")"
 		;;
+	copy)
+		kit="${2:?kit}"
+		from="${3:?folder of the kit}"
+		[ -f "$from/run-node.sh" ] || { echo "no kit in $from" >&2; exit 1; }
+		if [ ! -d "$ROOT/releases/$kit" ]; then
+			prev="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
+			link=()
+			[ -n "$prev" ] && [ -f "$prev/VERSION.txt" ] && link=(--link-dest="$prev/")
+			sudo rm -rf "$ROOT/releases/.$kit.part"
+			sudo rsync -a --chown="$OWNER:$(id -gn "$OWNER")" "${link[@]}" --exclude=/site --exclude=/data --exclude=/.incoming \
+				--exclude='/.*' "$from/" "$ROOT/releases/.$kit.part/"
+			sudo mv -T "$ROOT/releases/.$kit.part" "$ROOT/releases/$kit"
+		fi
+		echo "releases/$kit: $(head -1 "$ROOT/releases/$kit/VERSION.txt")"
+		;;
 	start)
 		kit="${2:?kit}"
 		[ -f "$ROOT/releases/$kit/run-node.sh" ] || { echo "no releases/$kit" >&2; exit 1; }
@@ -74,32 +95,32 @@ case "${1:-}" in
 			# file and switch then drained the other color too, and the node took no match (seen on staging).
 			if [ "$(kit_of "$color")" = "$kit" ]; then
 				"${AS[@]}" rm -f "$ROOT/data/node-games-$color/drain"
-				sudo systemctl enable "commanders-node@$color" 2>&1 | grep -v '^Created symlink' || true
-				echo "commanders-node@$color runs $kit already: it takes games again"
+				sudo systemctl enable "$UNIT@$color" 2>&1 | grep -v '^Created symlink' || true
+				echo "$UNIT@$color runs $kit already: it takes games again"
 				exit 0
 			fi
-			echo "commanders-node@$color still runs $(kit_of "$color"): it drains its games" >&2
+			echo "$UNIT@$color still runs $(kit_of "$color"): it drains its games" >&2
 			exit 3
 		fi
 		"${AS[@]}" ln -sfn "releases/$kit" "$ROOT/.$color.new"
 		"${AS[@]}" mv -T "$ROOT/.$color.new" "$ROOT/$color"
 		"${AS[@]}" rm -f "$ROOT/data/node-games-$color/drain"
-		sudo systemctl enable --now "commanders-node@$color" 2>&1 | grep -v '^Created symlink' || true
+		sudo systemctl enable --now "$UNIT@$color" 2>&1 | grep -v '^Created symlink' || true
 		sleep 3
-		echo "commanders-node@$color: $(active "$color"), $kit"
+		echo "$UNIT@$color: $(active "$color"), $kit"
 		running "$color"
 		;;
 	switch)
 		old="$(current)"
 		new="$(other "$old")"
-		[ "$(active "$new")" = active ] || { echo "commanders-node@$new does not run: current stays $old" >&2; exit 1; }
+		[ "$(active "$new")" = active ] || { echo "$UNIT@$new does not run: current stays $old" >&2; exit 1; }
 		"${AS[@]}" ln -sfn "$new" "$ROOT/.current.new"
 		"${AS[@]}" mv -T "$ROOT/.current.new" "$ROOT/current"
 		if [ "$(active "$old")" = active ]; then
 			"${AS[@]}" mkdir -p "$ROOT/data/node-games-$old"
 			"${AS[@]}" touch "$ROOT/data/node-games-$old/drain"
 		fi
-		sudo systemctl disable "commanders-node@$old" 2>&1 | grep -v '^Removed' || true
+		sudo systemctl disable "$UNIT@$old" 2>&1 | grep -v '^Removed' || true
 		echo "current: $new ($(kit_of "$new")); $old drains: $(active "$old")"
 		;;
 	gc)
@@ -119,7 +140,7 @@ case "${1:-}" in
 			echo "removed releases/$kit"
 		done
 		find "$ROOT/releases" -mindepth 1 -maxdepth 1 -name '.*.part' -mmin +1440 -print0 | xargs -0 -r "${AS[@]}" rm -rf
-		echo "the VM's disk: $(df -h --output=avail "$ROOT" | tail -1 | tr -d ' ') free"
+		echo "the disk: $(df -h --output=avail "$ROOT" | tail -1 | tr -d ' ') free"
 		;;
 	migrate)
 		kit="${2:?kit}"
@@ -150,7 +171,7 @@ case "${1:-}" in
 		running blue
 		;;
 	*)
-		sed -n '2,25p' "$0" >&2
+		sed -n '2,31p' "$0" >&2
 		exit 2
 		;;
 esac
