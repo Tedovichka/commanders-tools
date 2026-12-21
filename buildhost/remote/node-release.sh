@@ -12,7 +12,9 @@
 #   node-release.sh switch           current: the color that start started. The other drains (its drain file: it takes
 #                                    no new game and stops once it has none, run-node.sh) and is disabled.
 #   node-release.sh gc [<keep>]      removes the releases that no color names and no process runs from, but the newest
-#                                    <keep> (3)
+#                                    <keep> (3) and those of the builds that the replays of the lobby need for WATCH
+#                                    (GET /node/replay-builds, with the key of the node); when the lobby does not answer,
+#                                    none goes. REPLAY_BUILDS=0: the replays keep no release.
 #   node-release.sh migrate <kit>    once, with the node stopped (no game): the kit in the folder itself, the setup
 #                                    before, goes to releases/<kit> with the tar of stdin over it; node.env takes the
 #                                    settings of commanders-node.service, which is disabled; install-node-colors.sh of
@@ -35,6 +37,38 @@ other() { [ "$1" = blue ] && echo green || echo blue; }
 current() { readlink "$ROOT/current" 2>/dev/null || true; }
 kit_of() { basename "$(readlink "$ROOT/$1" 2>/dev/null || true)"; }
 active() { systemctl is-active "$UNIT@$1" 2>/dev/null || true; }
+
+# The builds that the replays of the lobby need, a line each, from LOBBY_URL of node.env (the default of run-node.sh else);
+# none from a lobby of before WATCH (404). Fails when the lobby does not answer. The key goes to curl on stdin, not on its
+# command line.
+replay_builds() {
+	local url key code answer status=0
+	[ "${REPLAY_BUILDS:-1}" = 0 ] && return 0
+	url="$(sed -n 's/^LOBBY_URL=//p' "$ROOT/node.env" 2>/dev/null | tail -1)"
+	url="${url:-https://play.commanders-online.net}"
+	key="$("${AS[@]}" cat "$ROOT/data/node-key" 2>/dev/null)" || return 1
+	[ -n "$key" ] || return 1
+	answer="$(mktemp)"
+	code="$(printf 'X-Node-Key: %s\n' "$key" | curl -sS --max-time 20 -H @- -o "$answer" -w '%{http_code}' "${url%/}/node/replay-builds")" || status=1
+	case "$status:$code" in
+		0:200) grep -E '^[0-9a-zA-Z]{1,40}$' "$answer" || true ;;
+		0:404) ;;
+		*) status=1 ;;
+	esac
+	rm -f "$answer"
+	return "$status"
+}
+
+# needed <build>: one of the builds of the list of stdin is the build, as far as the shorter of the two goes (at least 7).
+needed() {
+	local build="$1" need short
+	while read -r need; do
+		short=$(( ${#need} < ${#build} ? ${#need} : ${#build} ))
+		[ "$short" -ge 7 ] && [ "${need:0:$short}" = "${build:0:$short}" ] && return 0
+		[ "$need" = "$build" ] && return 0
+	done
+	return 1
+}
 
 # running <color>: the color runs, or its journal and a failure: a deploy must not go on as if the node were up (v245
 # said nothing of a unit that systemd refused, and the node was down until it was mended by hand).
@@ -128,9 +162,20 @@ case "${1:-}" in
 		named=" $(kit_of blue) $(kit_of green) "
 		# The newest by the number of the kit (vNNN in its name).
 		newest=" $(ls -1 "$ROOT/releases" | grep -v '^\.' | sed 's/^\(.*-v\([0-9]*\)-.*\)$/\2 \1/' | sort -n | tail -n "$keep" | cut -d' ' -f2 | tr '\n' ' ') "
+		keep_all=0
+		if ! builds="$(replay_builds)"; then
+			echo "the lobby did not say which builds its replays need: no release is removed"
+			keep_all=1
+		fi
 		for dir in "$ROOT"/releases/*/; do
 			kit="$(basename "$dir")"
+			[ "$keep_all" = 1 ] && break
 			case "$named$newest" in *" $kit "*) continue ;; esac
+			build="$(sed -n 's/^Game server: commit \([0-9a-f][0-9a-f]*\).*/\1/p' "$dir/VERSION.txt" 2>/dev/null | head -n 1)"
+			if [ -n "$build" ] && needed "$build" <<< "$builds"; then
+				echo "releases/$kit stays: replays of its build $build may be watched"
+				continue
+			fi
 			if "${SUDO[@]}" find /proc -mindepth 2 -maxdepth 2 \( -name exe -o -name cwd \) \( -lname "$ROOT/releases/$kit" -o -lname "$ROOT/releases/$kit/*" \) \
 				-print -quit 2>/dev/null | grep -q .; then
 				echo "releases/$kit stays: a process runs from it"

@@ -77,11 +77,16 @@ CASES = {
     'lobby': ['lobby-server', 'lobby-web', 'lobby-tests'],
     'engine-page': ['web-page'],
     'det4': ['engine', 'server-build'],
+    # A game saved and loaded on the server goes on with the same logic CRCs (ServerSaves of the engine).
+    'det4-save': ['engine', 'server-build'],
     'retaliation': ['engine', 'server-build'],
     'det32-wine': ['engine'],
     'bot-surrender': MATCH, 'bot-lose': MATCH, 'two-reload': MATCH,
     # MAIN MENU on the results page that waits for the ending: the lobby drops the match (lobby.ts), no banner of it.
     'surrender-to-lobby': MATCH,
+    # Save game of the menu of the match, the saved games of the Games page, RESUME and the load of the save on the server.
+    'save-resume': MATCH,
+    'save-exit': MATCH,
     'network-stall': ['engine-net', 'web', 'lobby-server'],
     'network-drop': ['engine-net', 'web', 'lobby-server'],
     'renderer-change': ['web-device', 'web-page', 'lobby-settings'],

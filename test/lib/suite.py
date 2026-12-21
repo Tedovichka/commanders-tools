@@ -41,6 +41,10 @@ QA = {
     'resize-match': 60,
     # Not run yet, an estimate: a match against a bot, SURRENDER, then 15 s in the lobby while the ending is held 5 s.
     'surrender-to-lobby': 40,
+    # Not run yet, an estimate: a match against a bot saved, surrendered, resumed from the Games page and surrendered again.
+    'save-resume': 90,
+    # Not run yet, an estimate: a match against a bot ended by Save and exit, then resumed from the Games page and surrendered.
+    'save-exit': 80,
     # Not run yet, an estimate: the download of the recording (25 MB), its 118 s and the engine's starts around it.
     'bench-local': 300,
     # Measurements by name: a run of the quick benchmark is about a minute with the engine's start after it.
@@ -106,7 +110,7 @@ MOD_CHECKS = ['watch-contra', 'contra-widow-jump', 'contra-laser-fence']
 MOD_ESTIMATE = 120
 COORD_BY_NAME = {'settings-account', 'settings-ui', 'settings-keep', 'download-gate', 'settings-audit'}
 UNIT = {'netauthority': 9, 'lobby': 13, 'engine-page': 3}
-SERVER = {'det4': 10, 'retaliation': 31}
+SERVER = {'det4': 10, 'det4-save': 25, 'retaliation': 31}
 # det32, the same game with 32 players, only by name (--cases det32): det4 holds the CRC.
 SERVER_BY_NAME = {'det32': 25}
 # With --native: det32 of the kit's Windows engine against a baseline engine under Wine (server/det32-wine.sh).
@@ -245,6 +249,9 @@ class Run:
             return ['bash', f'{HERE}/unit/unit.sh', case, self.kit_dir, out], 900
         if case == 'det4':
             return ['bash', f'{HERE}/server/det4.sh', self.kit_dir, out], 600
+        if case == 'det4-save':
+            # det4's game saved at frame 3000 and from its autosave, and loaded: the same CRCs and views as the game.
+            return ['bash', f'{HERE}/server/det4-save.sh', self.kit_dir, out], 900
         if case == 'det32':
             return ['bash', f'{HERE}/server/det32.sh', self.kit_dir, out], 600
         if case == 'det32-wine':

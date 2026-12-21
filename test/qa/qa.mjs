@@ -2,7 +2,8 @@
 // engine frame, and every case records what the player sees, when, and whether he gets back to the lobby and to a
 // new match. Runs on the build host in the box commanders-web.
 //   node qa.mjs <case> <lobby url> <out dir>
-// Cases against a bot: bot-surrender (then a second match in the same tab), surrender-to-lobby (MAIN MENU before the
+// Cases against a bot: save-resume (Save game of the menu, Save and exit, RESUME of the first save on the SAVES page), save-exit (Save and exit, SAVED, RESUME), bot-surrender (then a second match in
+// the same tab), surrender-to-lobby (MAIN MENU before the
 // lobby's ending came), bot-lose (its scenario is armed by
 // run-qa.sh), chat-line. A victory is the one of the person left in two-surrender and two-close-tab: the scenario of
 // the trace server is for slot 0 only, and no scenario makes a bot lose at once. Two people: room-checks, two-surrender, two-close-tab, two-reload, two-pause,
@@ -32,6 +33,9 @@ mkdirSync(out, { recursive: true });
 const ZH = process.env.QA_ZH || `${process.env.HOME}/commanders-host/zh`;
 // The wait of a case where it only needs the match to run a moment (ms); the old cases waited 8-15 s.
 const IDLE = Number(process.env.QA_IDLE_MS) || 3000;
+// The end of a game shows this long before its results when the room does not end quickly (EndShowSeconds of the lobby,
+// RoomSettings.QuickEnd): the window of victory or defeat after 6 s, the engine leaving after 10.
+const END_SHOW_S = 10;
 const MAP = 'tournament-tundra';
 const started = Date.now();
 const record = { case: caseName, lobby: base, steps: [], findings: [] };
@@ -748,6 +752,21 @@ async function backToLobby(p) {
 	if (!now.games)
 		finding(`${p.name}: no list of games (CREATE LOBBY) after MAIN MENU: ${JSON.stringify(now)}`);
 	return now;
+}
+
+// The SAVES tab of the top bar, and its saved game of the menu (not an autosave) of that index, the newest 0: null when it
+// lists no such one in 15 s.
+async function openSaves(page, index = 0) {
+	await page.getByRole('button', { name: 'SAVES', exact: true }).first().click();
+	const row = page.locator('.saves .list-row', { hasText: 'Saved game' }).nth(index);
+	return (await row.waitFor({ timeout: 15000 }).then(() => true).catch(() => false)) ? row : null;
+}
+
+// The saves that the SAVES tab lists a few seconds after the lobby came back: the list comes after each ending.
+async function savesLeft(page) {
+	await page.getByRole('button', { name: 'SAVES', exact: true }).first().click();
+	await page.waitForTimeout(5000);
+	return page.locator('.saves .list-row').count();
 }
 
 async function finish(players) {
@@ -1483,6 +1502,131 @@ const cases = {
 		}
 		await finish([p]);
 	},
+	// TheSuperHackers @feature tedovichka 21/12/2026 A match against a bot saved with Save game of the menu, and its way back: the
+	// server writes the save and the button says so, Save and exit ends the match, the SAVES page lists both saves and PLAY
+	// none, RESUME of the first makes its room, START THE MATCH plays on, the new game server goes on from the save at its
+	// logic frame, and once that match ends with a result SAVES lists nothing.
+	async 'save-resume'() {
+		const p = await newPlayer('qa');
+		const page = p.page;
+		await createRoom(p, 1);
+		await startAndShow(p);
+		p.matchIds = [p.matchId];
+		await page.waitForTimeout(IDLE);
+		await page.mouse.click(640, 300);
+		await page.keyboard.press('Escape');
+		const save = page.getByRole('button', { name: 'Save game', exact: true });
+		if (!(await save.waitFor({ timeout: 10000 }).then(() => true).catch(() => false))) {
+			finding(`no Save game in the menu of the match: ${JSON.stringify(await look(p))}`);
+			await finish([p]);
+			return;
+		}
+		const t0 = Date.now();
+		await save.click();
+		const saved = await page.getByRole('button', { name: 'Game saved', exact: true }).waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+		const savedLine = serverLines(p, /saved the game of logic frame \d+ as save-/).pop() ?? null;
+		await shot(p, 'saved');
+		step('Save game in the menu', { saved, seconds: (Date.now() - t0) / 1000, log: savedLine });
+		if (!saved)
+			finding(`the button did not say "Game saved" within 20 s; the server log: ${savedLine ?? 'no save'}`);
+		const frame = Number((savedLine?.match(/logic frame (\d+)/) ?? [0, 0])[1]);
+		const exit = page.getByRole('button', { name: 'Save and exit', exact: true });
+		if (!(await exit.isVisible().catch(() => false)))
+			await page.keyboard.press('Escape');
+		const tExit = Date.now();
+		await exit.click();
+		await watchEnd(p, tExit, 60);
+		await backToLobby(p);
+		const onPlay = await page.locator('.games:not(.saves) .list-row', { hasText: 'Saved game' }).count();
+		if (onPlay > 0)
+			finding(`the PLAY page lists ${onPlay} saved games: they belong on the SAVES page`);
+		// The newest first: the save of Save and exit, then the one of Save game.
+		const row = await openSaves(page, 1);
+		if (!row) {
+			finding(`the SAVES page does not list both saves after Save and exit: ${JSON.stringify(await look(p))}`);
+			await finish([p]);
+			return;
+		}
+		await shot(p, 'saved-games');
+		await row.click();
+		await page.getByRole('button', { name: 'RESUME', exact: true }).click();
+		await startAndShow(p);
+		p.matchIds.push(p.matchId);
+		await page.waitForTimeout(IDLE);
+		const loaded = serverLines(p, /loaded the saved game .* of logic frame \d+/).pop() ?? null;
+		const notes = serverLines(p, /the load could not put back/).pop() ?? null;
+		await shot(p, 'resumed');
+		step('the match of the save', { loaded, notes, savedFrame: frame });
+		if (loaded === null)
+			finding('the match of RESUME did not load the save: its server log has no "loaded the saved game"');
+		else if (frame > 0 && !loaded.includes(`logic frame ${frame} `))
+			finding(`the match of RESUME went on at another frame than the save of frame ${frame}: ${loaded}`);
+		if (notes !== null)
+			finding(`the load could not put everything back: ${notes}`);
+		await watchEnd(p, await surrender(p), 60);
+		await backToLobby(p);
+		const left = await savesLeft(page);
+		step('SAVES after the match of the save ended', { left });
+		if (left > 0)
+			finding(`the match of RESUME ended with a result, yet SAVES still lists ${left} saves of it or of the match before`);
+		await finish([p]);
+	},
+	// Save and exit of the menu against a bot: the one person is every player, so his vote ends the match as saved at once.
+	// Results say SAVED, the SAVES page lists the save, RESUME plays on from its frame, and once that match ends with a result
+	// SAVES lists nothing.
+	async 'save-exit'() {
+		const p = await newPlayer('qa');
+		const page = p.page;
+		await createRoom(p, 1);
+		await startAndShow(p);
+		p.matchIds = [p.matchId];
+		await page.waitForTimeout(IDLE);
+		await page.mouse.click(640, 300);
+		await page.keyboard.press('Escape');
+		const button = page.getByRole('button', { name: 'Save and exit', exact: true });
+		if (!(await button.waitFor({ timeout: 10000 }).then(() => true).catch(() => false))) {
+			finding(`no Save and exit in the menu of the match: ${JSON.stringify(await look(p))}`);
+			await finish([p]);
+			return;
+		}
+		const t0 = Date.now();
+		await button.click();
+		const { times } = await watchEnd(p, t0, 60);
+		const endLine = serverLines(p, /the match ends as saved in save-\d+/).pop() ?? null;
+		const title = await page.getByText('SAVED', { exact: true }).first().isVisible().catch(() => false);
+		await shot(p, 'results');
+		step('Save and exit in the menu', { seconds: times.resultsVisible, saved: title, log: endLine });
+		if (endLine === null)
+			finding('the server did not end the match as saved: its log has no "the match ends as saved"');
+		if (!title)
+			finding('the Results of the match do not say SAVED');
+		const frame = Number((serverLines(p, /saved the game of logic frame \d+ as save-/).pop()?.match(/logic frame (\d+)/) ?? [0, 0])[1]);
+		await backToLobby(p);
+		const row = await openSaves(page);
+		if (!row) {
+			finding(`the SAVES page lists no saved game after save and exit: ${JSON.stringify(await look(p))}`);
+			await finish([p]);
+			return;
+		}
+		await row.click();
+		await page.getByRole('button', { name: 'RESUME', exact: true }).click();
+		await startAndShow(p);
+		p.matchIds.push(p.matchId);
+		await page.waitForTimeout(IDLE);
+		const loaded = serverLines(p, /loaded the saved game .* of logic frame \d+/).pop() ?? null;
+		step('the match of the save', { loaded, savedFrame: frame });
+		if (loaded === null)
+			finding('the match of RESUME did not load the save of save and exit');
+		else if (frame > 0 && !loaded.includes(`logic frame ${frame} `))
+			finding(`the match of RESUME went on at another frame than the save of frame ${frame}: ${loaded}`);
+		await watchEnd(p, await surrender(p), 60);
+		await backToLobby(p);
+		const left = await savesLeft(page);
+		step('SAVES after the match of the save ended', { left });
+		if (left > 0)
+			finding(`the match of RESUME ended with a result, yet SAVES still lists ${left} saves of it or of the match before`);
+		await finish([p]);
+	},
 	// The scenario leaves the player with nothing: a defeat at once. The player presses nothing.
 	async 'bot-lose'() {
 		const p = await newPlayer('qa');
@@ -1493,8 +1637,10 @@ const cases = {
 		await shot(p, 'results');
 		if (times.resultsVisible === null)
 			finding(`defeat: no visible Results within 240 s after the match showed (in page: ${times.resultsInPage}, engine left: ${times.engineLeft}); seen ${JSON.stringify(last)}`);
-		else if (times.resultsVisible > 5)
+		else if (times.resultsVisible > END_SHOW_S + 5)
 			finding(`defeat: Results came ${times.resultsVisible.toFixed(1)} s after the match showed`);
+		else if (times.resultsVisible < 5)
+			finding(`defeat: Results came ${times.resultsVisible.toFixed(1)} s after the match showed, before the end of the game could show`);
 		const between = await lobbyBetweenSeconds(p, t0);
 		if (times.lobbyBetween !== null || between >= 0.2)
 			finding(`defeat: the lobby showed ${between.toFixed(1)} s between the end (${times.engineLeft?.toFixed(1)} s) and Results (${times.resultsVisible?.toFixed(1)} s)`);
@@ -4032,7 +4178,7 @@ const cases = {
 			const end = await watchEnd(host, kicked.t, 30);
 			const results = await pageTime(host, kicked.t, (e) => e.results === true);
 			step('the host after the kick', { resultsOnPage: results, resultText: end.last?.resultText });
-			if (results === null || results > 5)
+			if (results === null || results > END_SHOW_S + 5)
 				finding(`the host saw Results ${results} s after he kicked the guest`);
 			if (!/VICTORY/.test(end.last?.resultText ?? ''))
 				finding(`the host's Results after the kick say "${end.last?.resultText}", not VICTORY`);
@@ -4114,7 +4260,7 @@ const cases = {
 			const results = await pageTime(host, pressed.t, (e) => e.results === true);
 			step('the host after the kick', { resultsOnPage: results, resultText: end.last?.resultText });
 			await shot(host, 'results');
-			if (results === null || results > 5)
+			if (results === null || results > END_SHOW_S + 5)
 				finding(`the host saw Results ${results} s after he kicked the guest`);
 			if (!/VICTORY/.test(end.last?.resultText ?? ''))
 				finding(`the host's Results after the kick say "${end.last?.resultText}", not VICTORY`);
@@ -4564,6 +4710,8 @@ try {
 	await cases[caseName]();
 } catch (error) {
 	finding(`the case broke: ${error.message.split('\n')[0]}`);
+	// The whole message: Playwright puts the locator it waited for in its call log, after the first line.
+	console.log(String(error.message).slice(0, 3000));
 	// What each player had then: the page, its console, the client log of the engine.
 	for (const p of players) {
 		step(`${p.name} when the case broke`, await look(p).catch(() => null));

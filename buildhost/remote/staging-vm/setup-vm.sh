@@ -18,6 +18,7 @@ ExecStart=/home/commanders/commanders-server/run-lobby.sh
 Environment="REGION_NAME=North America"
 Environment="LOCAL_GAMES=0"
 Environment="COUNTRY=US"
+Environment="REPLAY_HIDDEN_LOGINS=(stage|mac|pad|and|native|modchrome)[0-9]+"
 KillMode=process
 Restart=on-failure
 RestartSec=5
