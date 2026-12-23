@@ -79,6 +79,8 @@ CASES = {
     'det4': ['engine', 'server-build'],
     # A game saved and loaded on the server goes on with the same logic CRCs (ServerSaves of the engine).
     'det4-save': ['engine', 'server-build'],
+    # C&C Generals as a mod of the Zero Hour engine: its data checked and a game of computer players to a winner.
+    'generals-mod': ['engine', 'server-build', 'lobby-mods'],
     'retaliation': ['engine', 'server-build'],
     'det32-wine': ['engine'],
     'bot-surrender': MATCH, 'bot-lose': MATCH, 'two-reload': MATCH,

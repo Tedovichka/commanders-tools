@@ -17,7 +17,8 @@ for line in open(os.path.expanduser(os.environ.get('PUBLISH_RENAMES', '~/.config
         a, b = line.split('\t', 1)
         RENAMES.append((re.compile(a), b))
 # Not published at all: scripts of one developer's own machines.
-EXCLUDE = re.compile(r'^deploy/mac/')
+# The pictures of the game's own art that a check compares with (the Generals check's references): EA's, not ours to publish.
+EXCLUDE = re.compile(r'^deploy/mac/|^test/coord/generals-ref/')
 PATH_RENAMES = [(rx, rep) for rx, rep in RENAMES if rx.pattern.islower() and '/' not in rep and ' ' not in rep][:1]
 
 # What must not be in a public snapshot at all.

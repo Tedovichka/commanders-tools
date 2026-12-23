@@ -110,7 +110,7 @@ MOD_CHECKS = ['watch-contra', 'contra-widow-jump', 'contra-laser-fence']
 MOD_ESTIMATE = 120
 COORD_BY_NAME = {'settings-account', 'settings-ui', 'settings-keep', 'download-gate', 'settings-audit'}
 UNIT = {'netauthority': 9, 'lobby': 13, 'engine-page': 3}
-SERVER = {'det4': 10, 'det4-save': 25, 'retaliation': 31}
+SERVER = {'det4': 10, 'det4-save': 25, 'retaliation': 31, 'generals-mod': 60}
 # det32, the same game with 32 players, only by name (--cases det32): det4 holds the CRC.
 SERVER_BY_NAME = {'det32': 25}
 # With --native: det32 of the kit's Windows engine against a baseline engine under Wine (server/det32-wine.sh).
@@ -252,6 +252,10 @@ class Run:
         if case == 'det4-save':
             # det4's game saved at frame 3000 and from its autosave, and loaded: the same CRCs and views as the game.
             return ['bash', f'{HERE}/server/det4-save.sh', self.kit_dir, out], 900
+        if case == 'generals-mod':
+            # C&C Generals on the Zero Hour engine, the mod generals of the kit: the check of its data, and a game of
+            # computer players twice to a winner, the same CRCs (server/generals-mod.sh).
+            return ['bash', f'{HERE}/server/generals-mod.sh', self.kit_dir, out], 1500
         if case == 'det32':
             return ['bash', f'{HERE}/server/det32.sh', self.kit_dir, out], 600
         if case == 'det32-wine':

@@ -483,6 +483,15 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 	cp -l "$MOD_SRC"/*.big "$MOD_GAME/" 2>/dev/null || cp "$MOD_SRC"/*.big "$MOD_GAME/"
 	cp "$MOD_SRC/mod.json" "$MOD_GAME/"
 	[ -f "$MOD_SRC/mod.ini" ] && cp "$MOD_SRC/mod.ini" "$MOD_GAME/"
+	# The files of edits that mod.ini names (Edits = <file>: C&C Generals' generals-edits.ini and generals-death-sounds.ini),
+	# which the engine reads with it: beside it for the game servers, and below for the browsers. Without them a server of
+	# the mod has no edits to read, and the indexer of the lobby lists none.
+	MOD_EDITS=()
+	[ -f "$MOD_SRC/mod.ini" ] && mapfile -t MOD_EDITS < <(tr -d '\r' < "$MOD_SRC/mod.ini" | sed -n 's/^[[:space:]]*[Ee]dits[[:space:]]*=[[:space:]]*\([^\\/[:space:]]*\)[[:space:]]*$/\1/p')
+	for EDITS_FILE in ${MOD_EDITS[@]+"${MOD_EDITS[@]}"}; do
+		[ -f "$MOD_SRC/$EDITS_FILE" ] || { echo "no $EDITS_FILE in $MOD_SRC, which its mod.ini names" >&2; exit 1; }
+		cp "$MOD_SRC/$EDITS_FILE" "$MOD_GAME/"
+	done
 	if [ "${MOD_LINKS:-1}" = 1 ]; then
 		for big in "$MOD_GAME"/*.big; do
 			ln "$big" "$MOD_SITE/$MOD_VERSION/"
@@ -503,6 +512,9 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 	# and a browser's download of the mod stopped at its 404 ("Contra X: mod.ini: 404"). The live site kept the one of its
 	# first deploy.
 	[ -f "$MOD_GAME/mod.ini" ] && cp "$MOD_GAME/mod.ini" "$MOD_SITE/$MOD_VERSION/"
+	for EDITS_FILE in ${MOD_EDITS[@]+"${MOD_EDITS[@]}"}; do
+		cp "$MOD_GAME/$EDITS_FILE" "$MOD_SITE/$MOD_VERSION/"
+	done
 	# The index of this build beside its archives, with their addresses from there: a match keeps it while a deploy puts the
 	# next build's at site/mods/<id>/index.json (the lobby's PinnedIndex, hot update of 10 Nov 2026).
 	python3 -I -c 'import json, sys

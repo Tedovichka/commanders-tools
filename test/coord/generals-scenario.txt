@@ -1,0 +1,6 @@
+# The scenario of coord-generals.mjs for the player of slot 0 (USA): a Command Center where the camera looks at the start,
+# which a click selects, and a point for a power of rank 1.
+origin start
+money 10000
+sciencePurchasePoints 1
+object AmericaCommandCenter 0 0 0 0 1 0 -1 1 0 -
