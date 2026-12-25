@@ -89,6 +89,8 @@ CASES = {
     # Save game of the menu of the match, the saved games of the Games page, RESUME and the load of the save on the server.
     'save-resume': MATCH,
     'save-exit': MATCH,
+    # The tab of a player against bots closes: his match ends as saved (MatchWaits, AuthoritativeServer), as does one he leaves for another.
+    'solo-away': MATCH,
     'network-stall': ['engine-net', 'web', 'lobby-server'],
     'network-drop': ['engine-net', 'web', 'lobby-server'],
     'renderer-change': ['web-device', 'web-page', 'lobby-settings'],

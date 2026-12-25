@@ -2,7 +2,7 @@
 // engine frame, and every case records what the player sees, when, and whether he gets back to the lobby and to a
 // new match. Runs on the build host in the box commanders-web.
 //   node qa.mjs <case> <lobby url> <out dir>
-// Cases against a bot: save-resume (Save game of the menu, Save and exit, RESUME of the first save on the SAVES page), save-exit (Save and exit, SAVED, RESUME), bot-surrender (then a second match in
+// Cases against a bot: save-resume (Save game of the menu, Save and exit, RESUME of the first save on the SAVES page), save-exit (Save and exit, SAVED, RESUME), solo-away (the tab closes: the match ends as saved), bot-surrender (then a second match in
 // the same tab), surrender-to-lobby (MAIN MENU before the
 // lobby's ending came), bot-lose (its scenario is armed by
 // run-qa.sh), chat-line. A victory is the one of the person left in two-surrender and two-close-tab: the scenario of
@@ -1569,6 +1569,94 @@ const cases = {
 		step('SAVES after the match of the save ended', { left });
 		if (left > 0)
 			finding(`the match of RESUME ended with a result, yet SAVES still lists ${left} saves of it or of the match before`);
+		await finish([p]);
+	},
+	// A person against a bot whose tab closes for good: the match waits RejoinWindowSeconds, then ends as saved, and SAVES
+	// lists it. RESUME plays on; he pauses, his tab closes, and he starts another match instead: the paused one ends as saved
+	// at once.
+	async 'solo-away'() {
+		const p = await newPlayer('qa');
+		const page = p.page;
+		// An easy bot: a hard one may beat a player who does nothing within the minute, and a lost match is not saved.
+		const againstEasy = async () => {
+			await createRoom(p, 0);
+			await page.getByRole('button', { name: '+ Easy', exact: true }).click();
+			await page.waitForTimeout(600);
+		};
+		// A page opened anew during a match asks CONTINUE HERE (ActiveClients); one that loads again is the same client.
+		const comeBack = async (again = false) => {
+			await (again ? page.reload() : page.goto(`${base}/app/`));
+			if (await page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 30000 }).then(() => true).catch(() => false))
+				await page.setInputFiles('input[type=file]', ZH);
+			// The results of a match which ended while he was away (SAVED) come first.
+			const saves = page.getByRole('button', { name: 'SAVES', exact: true }).first();
+			const results = page.getByRole('button', { name: 'MAIN MENU', exact: true });
+			// The lobby may hear of the end a moment after the server's log says it.
+			const here = page.getByRole('button', { name: 'CONTINUE HERE', exact: true });
+			await saves.or(results).or(here).first().waitFor({ timeout: 90000 });
+			await page.waitForTimeout(2000);
+			if (await here.count()) {
+				step('the match still runs for the lobby: CONTINUE HERE');
+				await here.click();
+				await saves.or(results).first().waitFor({ timeout: 60000 });
+				await page.waitForTimeout(2000);
+			}
+			if (await results.count()) {
+				step('the results on the way back', { text: (await look(p)).resultText });
+				await results.click();
+			}
+			await saves.waitFor({ timeout: 30000 });
+		};
+		await againstEasy();
+		await startAndShow(p);
+		p.matchIds = [p.matchId];
+		// A match of less than a minute is not worth a save (SOLO_SAVE_WORTH_SECONDS of the server).
+		await page.waitForTimeout(66000);
+		await page.goto('about:blank');
+		step('the tab is gone');
+		const saved = await until(p, 'the match without its player ends as saved', async () => serverLines(p, /the match ends as saved in save-\d+/).length > 0, 60);
+		step('the match of the gone player', { seconds: saved, log: serverLines(p, /ends as saved|leaves the match|did not come back/) });
+		await comeBack();
+		const row = await openSaves(page);
+		await shot(p, 'saves');
+		if (!row) {
+			finding(`SAVES lists no saved game of the match whose player went away: ${JSON.stringify(await look(p))}`);
+			await finish([p]);
+			return;
+		}
+		await row.click();
+		await page.getByRole('button', { name: 'RESUME', exact: true }).click();
+		await startAndShow(p);
+		p.matchIds.push(p.matchId);
+		await page.waitForTimeout(IDLE);
+		await page.mouse.click(640, 300);
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Request pause', exact: true }).click();
+		await page.waitForTimeout(2000);
+		await shot(p, 'paused');
+		await comeBack(true);
+		// Until the game server misses his game and its next status says so, the lobby refuses him another room (in_match).
+		await until(p, 'the paused match misses its player', async () => serverLines(p, /lost the connection during the pause of the solo match/).length > 0, 30);
+		await page.waitForTimeout(4000);
+		step('the lobby during the paused match', await look(p));
+		const held = p.matchId;
+		await againstEasy();
+		await startAndShow(p);
+		const anew = p.matchId;
+		p.matchId = held;
+		const ended = await until(p, 'the paused match ends as saved', async () => serverLines(p, /the match ends as saved in save-\d+/).length > 0, 20);
+		step('the paused match after the start of another', { seconds: ended, log: serverLines(p, /starts another match|ends as saved/) });
+		if (serverLines(p, /starts another match/).length === 0)
+			finding('the paused match did not hear that its player started another one');
+		p.matchId = anew;
+		p.matchIds.push(anew);
+		await watchEnd(p, await surrender(p), 60);
+		await backToLobby(p);
+		const kept = await savesLeft(page);
+		await shot(p, 'saves-after');
+		step('the saves after the third match', { kept });
+		if (kept !== 2)
+			finding(`SAVES lists ${kept} saves after two matches ended as saved and a third was surrendered, not 2`);
 		await finish([p]);
 	},
 	// Save and exit of the menu against a bot: the one person is every player, so his vote ends the match as saved at once.

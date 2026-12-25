@@ -42,9 +42,20 @@ await page.getByRole('button', { name: 'PLAY', exact: true }).click();
 await page.getByRole('button', { name: 'CREATE LOBBY', exact: true }).click();
 const form = page.locator('form.side-card');
 await form.locator('input.input').first().fill('map guard');
-// The window of the maps (in place of a select of the lobby before): the card of the map takes it.
+// The window of the maps shows one section at a time; its search looks through every one, a double click takes the map.
 await form.locator('.map-button').first().click();
-await page.locator(`.map-dialog .map-card[data-map="${mapId}"]`).first().click();
+const dialog = page.locator('.map-dialog');
+await dialog.waitFor({ timeout: 10000 });
+const card = dialog.locator(`.map-card[data-map="${mapId}"]`).first();
+await dialog.locator('.map-search').fill(folder);
+for (const section of await dialog.locator('.map-section').all()) {
+  if (await card.isVisible().catch(() => false))
+    break;
+  await section.click();
+  await page.waitForTimeout(300);
+}
+await card.dblclick({ timeout: 10000 });
+await dialog.waitFor({ state: 'detached', timeout: 10000 });
 await form.locator('button.primary').click();
 await page.getByRole('button', { name: '+ Bot' }).first().waitFor({ timeout: 30000 });
 await page.getByRole('button', { name: '+ Bot' }).first().click();

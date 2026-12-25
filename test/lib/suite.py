@@ -45,6 +45,8 @@ QA = {
     'save-resume': 90,
     # Not run yet, an estimate: a match against a bot ended by Save and exit, then resumed from the Games page and surrendered.
     'save-exit': 80,
+    # Not run yet, an estimate: 66 s of a match whose tab closes, then its save resumed and left for another match.
+    'solo-away': 200,
     # Not run yet, an estimate: the download of the recording (25 MB), its 118 s and the engine's starts around it.
     'bench-local': 300,
     # Measurements by name: a run of the quick benchmark is about a minute with the engine's start after it.
