@@ -31,6 +31,7 @@ QA = {
     'guest-reloading': 20, 'esc-loop': 34, 'settings-live': 49, 'stale-end': 28,
     'wait-early': 37, 'wait-kick': 32, 'wait-timeout': 46, 'wait-four': 75, 'wait-times': 70, 'out-watch': 60, 'out-no-second': 60, 'rider-select': 70, 'quick-bots': 25, 'hud-spectator': 420,
     'wait-ui': 45, 'watch-stream': 40,
+    'formation': 40,
     'worker-command-set': 45, 'paradrop': 50, 'drone-select': 60, 'popup-ok': 45, 'unmanned-enter': 60, 'hijack': 60, 'looks': 90, 'laser-beams': 60, 'laser-beams-webgpu': 80,
     # Not run yet, an estimate: two buttons of the Tedovichka Patch, a minute of the match after them.
     'tpatch-buttons': 120,

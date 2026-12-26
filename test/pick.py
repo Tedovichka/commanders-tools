@@ -54,6 +54,8 @@ PARTS = {
                          r'MissileLauncherBuilding|SpecialAbilityUpdate|GameClient/Drawable\.cpp|ClientTrace)'),
     # The buttons of the Tedovichka Patch: the production queue, the control bar, the server's orders, its archives.
     'logic-tpatch': ('e', r'(ProductionUpdate|GUI/ControlBar/|GameLogicDispatch|ClientTrace|^tools/tedovichka-patch/)'),
+    # The formations of a player: the server's groups and their speed, the letter of the client's drawables.
+    'logic-formation': ('e', r'(GameLogic/AI/(AIGroup|AIStates)\.cpp|GameClient/Drawable\.cpp|CommandXlat|MetaEvent|ClientTrace)'),
     # Who may select what: Object::isSelectable, the drones that SlavedUpdate keeps, the client's selection.
     'logic-select': ('e', r'(GameLogic/Object/Object\.cpp|SlavedUpdate|SelectionXlat|ClientTrace)'),
     # What the scripts of a map show: the popup of a message, the UI that the server's scripts send the clients.
@@ -105,6 +107,8 @@ CASES = {
     'unmanned-enter': ['logic-contain', 'engine-net'],
     'hijack': ['logic-contain', 'engine-net'],
     'drone-select': ['logic-select', 'engine-net'],
+    # Ctrl+F: the units of a formation move at one speed, and the client shows their letter.
+    'formation': ['logic-formation', 'engine-net', 'web-page'],
     'popup-ok': ['logic-script-ui', 'engine-net'],
     'looks': ['logic-looks', 'engine-net'],
     'tpatch-buttons': ['logic-tpatch', 'engine-net', 'lobby-mods'],

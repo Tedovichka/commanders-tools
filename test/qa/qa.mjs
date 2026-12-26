@@ -3490,6 +3490,125 @@ const cases = {
 		await backToLobby(p);
 		await finish([p]);
 	},
+	// A formation (26/12, v368): Ctrl+F reached the server and the units kept their places at one speed, but no client
+	// learned it, so the letter beside them never showed and players pressed the key again, which ended the formation.
+	// Tournament Desert, a stand scenario of the USA player: three Missile Defenders and two Humvees, which are twice as
+	// fast. All selected by the trace, a real Ctrl+F in the page, a click on the ground: every unit must be in a formation
+	// as the client knows it, and the Humvees no faster than the soldiers. The page reloads in the match and must know the
+	// formation again; a second Ctrl+F ends it.
+	async 'formation'() {
+		const TRACE = '/tmp/formation.trace';
+		const ACTIONS = '/tmp/formation.actions';
+		const SOLDIER = 'AmericaInfantryMissileDefender';
+		const CAR = 'AmericaVehicleHumvee';
+		const p = await newPlayer('qa', { engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+		await createRoom(p, 1, 'USA', 'tournament-desert');
+		const actions = [`2s formed ${SOLDIER}`, `2s formed ${CAR}`, `2s watch ${SOLDIER}`, `2s watch ${CAR}`,
+			`4s selectall ${SOLDIER}`, `4.2s selectadd ${CAR}`].join('\n') + '\n';
+		await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)), [ACTIONS, actions]);
+		await startAndShow(p);
+		const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+			const data = await window.commanders.readEngineFile(path).catch(() => null);
+			return data ? new TextDecoder().decode(data) : '';
+		}, TRACE).catch(() => '') ?? '').split('\n');
+		const picture = async (name) => {
+			const png = await engineFrame(p).evaluate(async () => {
+				const blob = await window.commanders.snapshot();
+				return await new Promise((resolve) => {
+					const reader = new FileReader();
+					reader.onload = () => resolve(String(reader.result).split(',')[1]);
+					reader.readAsDataURL(blob);
+				});
+			}).catch(() => null);
+			if (png)
+				writeFileSync(`${out}/${p.name}-${name}.png`, Buffer.from(png, 'base64'));
+		};
+		let lines = [];
+		// The last that the client wrote of each unit: 1 in a formation, 0 not.
+		const formed = () => {
+			const state = {};
+			for (const l of lines) {
+				const m = l.match(/ FORMED id=(\d+) t=(\S+) f=(\d)/);
+				if (m)
+					state[`${m[2]} ${m[1]}`] = Number(m[3]);
+			}
+			return state;
+		};
+		const all = (state, value) => Object.keys(state).length === 5 && Object.values(state).every((f) => f === value);
+		const waitFor = (value, seconds) => poll(p, async () => {
+			lines = await readTrace();
+			return all(formed(), value);
+		}, seconds);
+		await until(p, 'the soldiers and the cars selected (trace)', async () => (await readTrace()).some((l) => / ACTION selectadd t=AmericaVehicleHumvee /.test(l)), 60);
+		await p.page.waitForTimeout(700);
+		await picture('selected');
+		await p.page.keyboard.press('Control+f');
+		await waitFor(1, 10);
+		step('Ctrl+F: the units in a formation, as the client knows them', formed());
+		if (!all(formed(), 1))
+			finding(`after Ctrl+F the client does not know its five units in a formation: ${JSON.stringify(formed())}`);
+		await p.page.waitForTimeout(500);
+		await picture('formation');
+		// The order to move: a click on the ground, up and to the right of the units.
+		const box = await p.page.locator('iframe.engine').boundingBox();
+		await p.page.mouse.click(box.x + box.width * 0.72, box.y + box.height * 0.22);
+		await p.page.waitForTimeout(5000);
+		await picture('formation-moves');
+		lines = await readTrace();
+		// The speed of each unit: how far it went between the frames of WATCH a second apart, the fastest second of the walk.
+		const fps = Number((lines.find((l) => / START /.test(l))?.match(/ fps=(\d+)/) ?? [0, 30])[1]);
+		const places = {};
+		for (const l of lines) {
+			const m = l.match(/^(\d+) .*WATCH id=(\d+) t=(\S+) at=(-?[\d.]+),(-?[\d.]+)/);
+			if (m)
+				(places[`${m[3]} ${m[2]}`] ??= new Map()).set(Number(m[1]), [Number(m[4]), Number(m[5])]);
+		}
+		const speeds = {};
+		for (const [unit, at] of Object.entries(places)) {
+			speeds[unit] = 0;
+			for (const [frame, [x, y]] of at) {
+				const next = at.get(frame + fps);
+				if (next)
+					speeds[unit] = Math.max(speeds[unit], Math.hypot(next[0] - x, next[1] - y));
+			}
+			speeds[unit] = Math.round(speeds[unit] * 10) / 10;
+		}
+		step('the speed of each unit of the formation, a second', speeds);
+		const of = (template) => Object.entries(speeds).filter(([unit]) => unit.startsWith(template)).map(([, speed]) => speed);
+		if (of(SOLDIER).length !== 3 || of(CAR).length !== 2 || Math.min(...of(SOLDIER)) < 5)
+			finding(`the units of the formation did not move: ${JSON.stringify(speeds)}`);
+		else if (Math.max(...of(CAR)) > Math.max(...of(SOLDIER)) * 1.25)
+			finding(`the Humvees of the formation were faster than its soldiers: ${JSON.stringify(speeds)}`);
+		// The page reloaded in the match: the new connection learns the formation again.
+		writeFileSync(`${out}/formation.trace`, lines.join('\n'));
+		await p.page.reload();
+		if (await p.page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false))
+			await p.page.setInputFiles('input[type=file]', ZH);
+		await until(p, 'BACK TO THE GAME after the reload', () => p.page.getByRole('button', { name: 'BACK TO THE GAME', exact: true }).first().isVisible(), 60);
+		await poll(p, async () => await engineFrame(p)?.evaluate(() => typeof window.commanders?.writeEngineFile === 'function').catch(() => false), 30);
+		await engineFrame(p).evaluate(([path, text]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(text)), [ACTIONS, actions]);
+		await p.page.getByRole('button', { name: 'BACK TO THE GAME', exact: true }).first().click();
+		await until(p, 'the match again', () => p.page.evaluate(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true), 60);
+		lines = [];
+		await waitFor(1, 20);
+		step('after the reload: the units in a formation, as the client knows them', formed());
+		if (!all(formed(), 1))
+			finding(`after a reload of the page the client does not know its five units in a formation: ${JSON.stringify(formed())}`);
+		await until(p, 'the units selected again (trace)', async () => (await readTrace()).some((l) => / ACTION selectadd t=AmericaVehicleHumvee /.test(l)), 30);
+		await p.page.waitForTimeout(700);
+		await picture('formation-after-reload');
+		await p.page.keyboard.press('Control+f');
+		await waitFor(0, 10);
+		step('Ctrl+F again: the formation ended', formed());
+		if (!all(formed(), 0))
+			finding(`after the second Ctrl+F the client still knows units in a formation: ${JSON.stringify(formed())}`);
+		await p.page.waitForTimeout(500);
+		await picture('formation-ended');
+		writeFileSync(`${out}/formation-after-reload.trace`, (await readTrace()).join('\n'));
+		const t1 = await surrender(p);
+		await watchEnd(p, t1, 60);
+		await finish([p]);
+	},
 	// A hijacker in the car he took is hidden, masked and unselectable (08/11, v182): the clients of the server, which run
 	// no logic, still drew him on the car, to every player. Tournament Desert, the stand scenario of unmanned-enter with the
 	// GLA player's Hijacker at its start and the bot's Ambulance (no weapon) 200 from it towards the bot. The Hijacker is

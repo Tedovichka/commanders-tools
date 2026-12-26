@@ -117,6 +117,14 @@ case "$CASE" in
 	contra-laser-fence) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' 'rank 3' \
 		'science SCIENCE_LaserFenceSupport1' \
 		'object Lazr_AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' > "$NEXT" ;;
+	# Three Missile Defenders and two Humvees, which are faster, for a formation (Ctrl+F).
+	formation) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' \
+		'object AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' \
+		'object AmericaInfantryMissileDefender 60 -60 0 0 1 0 -1 2 0 -' \
+		'object AmericaInfantryMissileDefender 60 0 0 0 1 0 -1 3 0 -' \
+		'object AmericaInfantryMissileDefender 60 60 0 0 1 0 -1 4 0 -' \
+		'object AmericaVehicleHumvee 10 -40 0 0 1 0 -1 5 0 -' \
+		'object AmericaVehicleHumvee 10 40 0 0 1 0 -1 6 0 -' > "$NEXT" ;;
 	hijack) mkdir -p "$STAND/data/matches"; MID=760; printf '%s\n' 'origin start' 'money 10000' \
 		'object GLACommandCenter -220 0 0 0 1 0 -1 1 0 -' \
 		'object GLAInfantryHijacker 40 40 0 0 1 0 -1 2 0 -' \

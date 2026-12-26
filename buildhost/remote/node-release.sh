@@ -8,7 +8,8 @@
 #                                    links (cp -al), the tar over it: tar -U puts a new file in place of a link, so the
 #                                    release before keeps its own files, and those that did not change take no room.
 #   node-release.sh start <kit>      the color that is not current at releases/<kit>, without a drain file, enabled and
-#                                    started. Exit 3 when that color still runs: it drains the games of a kit before.
+#                                    started, with the services as install-node-colors.sh of the kit writes them. Exit 3 when
+#                                    that color still runs: it drains the games of a kit before.
 #   node-release.sh switch           current: the color that start started. The other drains (its drain file: it takes
 #                                    no new game and stops once it has none, run-node.sh) and is disabled.
 #   node-release.sh gc [<keep>]      removes the releases that no color names and no process runs from, but the newest
@@ -136,6 +137,10 @@ case "${1:-}" in
 			echo "$UNIT@$color still runs $(kit_of "$color"): it drains its games" >&2
 			exit 3
 		fi
+		# The service of the colors as this kit writes it: a change of it (OOMPolicy) reached a node by a setup by hand only.
+		if [ "${#SUDO[@]}" -gt 0 ] && [ -f "$ROOT/releases/$kit/install-node-colors.sh" ]; then
+			sudo NODE_UNIT="$UNIT" bash "$ROOT/releases/$kit/install-node-colors.sh" "$ROOT" "$OWNER"
+		fi
 		"${AS[@]}" ln -sfn "releases/$kit" "$ROOT/.$color.new"
 		"${AS[@]}" mv -T "$ROOT/.$color.new" "$ROOT/$color"
 		"${AS[@]}" rm -f "$ROOT/data/node-games-$color/drain"
@@ -216,7 +221,7 @@ case "${1:-}" in
 		running blue
 		;;
 	*)
-		sed -n '2,31p' "$0" >&2
+		sed -n '2,32p' "$0" >&2
 		exit 2
 		;;
 esac
