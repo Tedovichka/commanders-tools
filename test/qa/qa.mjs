@@ -1796,6 +1796,205 @@ const cases = {
 		}
 		await finish([host, guest]);
 	},
+	// Three people, no match: the host kicks a guest, who comes again, then bans him: he comes into no room of the host, his
+	// chat goes from the host's page and does not come, the list on the page of the chat has him, and UNBAN takes it all back.
+	async 'kick-ban'() {
+		const host = await newPlayer('host');
+		const guest = await newPlayer('guest');
+		const third = await newPlayer('third');
+		const open = (p, name) => p.page.getByRole('button', { name, exact: true }).click();
+		const say = async (p, text) => {
+			await p.page.locator('.chat-main input').fill(text);
+			await p.page.locator('.chat-main input').press('Enter');
+			await until(p, `the own line "${text}"`, () => visible(p, text), 10);
+		};
+		const hears = (p, text) => p.page.locator('.chat-main .chat-line', { hasText: text }).count().then((n) => n > 0);
+		const row = (p, who) => p.page.locator('.slot-row', { hasText: who.login });
+		const inRoom = async (p) => (await p.page.locator('.room').count()) > 0;
+		const notice = (p) => p.page.locator('.notice').first().innerText({ timeout: 1000 }).catch(() => '');
+		/** JOIN THE ROOM of a room by its name; what the page says when it does not let him in. */
+		const join = async (p, room) => {
+			if (await p.page.locator('.notice button').count())
+				await p.page.locator('.notice button').click();
+			await p.page.locator('.list-row', { hasText: room }).first().click();
+			await p.page.getByRole('button', { name: 'JOIN THE ROOM', exact: true }).click();
+			await poll(p, async () => (await inRoom(p)) || /banned/.test(await notice(p)), 10);
+			return { in: await inRoom(p), notice: await notice(p) };
+		};
+		const before = `before ${Math.floor(Math.random() * 1e6)}`, during = `during ${Math.floor(Math.random() * 1e6)}`;
+		await open(host, 'CHAT');
+		await open(guest, 'CHAT');
+		await say(guest, before);
+		await until(host, "the guest's line before the ban", () => hears(host, before), 10);
+		await open(guest, 'PLAY');
+
+		await createRoom(host, 0, 'China', 'twilight-flame');
+		const room = `qa ${caseName} host`;
+		for (const p of [guest, third]) {
+			await until(p, 'the room in the list', async () => (await p.page.locator('.list-row', { hasText: room }).count()) > 0, 10);
+			await join(p, room);
+		}
+		await until(host, 'both guests in the room', async () => (await row(host, guest).count()) > 0 && (await row(host, third).count()) > 0, 10);
+		const buttons = async (p) => p.page.locator('.slot-row').evaluateAll((rows) => rows.map((r) => r.querySelectorAll('.slot-out button').length));
+		const seen = { host: await buttons(host), guest: await buttons(guest) };
+		step('KICK and BAN beside the players', seen);
+		if (seen.host.join() !== '0,2,2,0,0,0,0,0' || seen.guest.some((n) => n))
+			finding(`the buttons beside the players: ${JSON.stringify(seen)}, not two beside each guest on the host's page alone`);
+
+		// The row holds them at the size of a computer, of a phone upright and of one held sideways, with the longest words of the languages.
+		for (const [width, height] of [[1920, 1080], [1280, 720], [820, 1180], [390, 844], [844, 390]]) {
+			await host.page.setViewportSize({ width, height });
+			await host.page.waitForTimeout(400);
+			for (const words of [['KICK', 'BAN'], ['EXPULSAR', 'YASAKLA']]) {
+				const fit = await host.page.evaluate(([login, kick, ban]) => {
+					const row = [...document.querySelectorAll('.slot-row')].find((r) => r.innerText.includes(login));
+					const [k, b] = row.querySelectorAll('.slot-out button');
+					k.querySelector('span').textContent = kick;
+					b.querySelector('span').textContent = ban;
+					const cell = row.children[1].getBoundingClientRect(), last = b.getBoundingClientRect(), name = row.querySelector('.semibold');
+					return { overflow: Math.round(last.right - cell.right), nameShown: Math.round(name.clientWidth), nameWhole: name.scrollWidth, height: Math.round(last.height) };
+				}, [guest.login, ...words]);
+				step(`the row at ${width}x${height} with ${words.join(' and ')}`, fit);
+				await shot(host, `room-${width}x${height}-${words[1]}`);
+				if (fit.overflow > 0 || fit.nameShown < Math.min(60, fit.nameWhole))
+					finding(`at ${width}x${height} the row of a player does not hold ${words.join(' and ')}: ${JSON.stringify(fit)}`);
+			}
+		}
+		await host.page.setViewportSize({ width: 1280, height: 720 });
+		await host.page.evaluate(([login]) => {
+			const row = [...document.querySelectorAll('.slot-row')].find((r) => r.innerText.includes(login));
+			const [k, b] = row.querySelectorAll('.slot-out button');
+			k.querySelector('span').textContent = 'KICK';
+			b.querySelector('span').textContent = 'BAN';
+		}, [guest.login]);
+
+		await row(host, guest).getByRole('button', { name: 'KICK', exact: true }).click();
+		await until(guest, 'the way out after KICK', async () => !(await inRoom(guest)), 10);
+		const kicked = await notice(guest);
+		step('kicked', { notice: kicked, thirdStays: await inRoom(third) });
+		await shot(guest, 'kicked');
+		if (!kicked.includes(`The host removed you from the room “${room}”.`) || !(await inRoom(third)))
+			finding(`after KICK the guest's page says "${kicked}"`);
+		const again = await join(guest, room);
+		if (!again.in)
+			finding(`the kicked guest does not come in again: ${again.notice}`);
+
+		await until(host, 'the guest back in the room', async () => (await row(host, guest).count()) > 0, 10);
+		await row(host, guest).getByRole('button', { name: 'BAN', exact: true }).click();
+		await until(guest, 'the way out after BAN', async () => !(await inRoom(guest)), 10);
+		const banned = await notice(guest);
+		const refused = await join(guest, room);
+		step('banned', { notice: banned, refused });
+		await shot(guest, 'banned');
+		if (!banned.includes(`The host of the room “${room}” banned you.`) || refused.in || !refused.notice.includes('The host banned you.'))
+			finding(`after BAN the guest's page says "${banned}", and on JOIN ${JSON.stringify(refused)}`);
+
+		// The chat of the lobby and the list of the bans.
+		await host.page.locator('.room-head button').first().click();
+		await third.page.locator('.room-head button').first().click();
+		for (const p of [host, guest, third])
+			await open(p, 'CHAT');
+		await say(guest, during);
+		await until(third, "the banned guest's line on the page of another one", () => hears(third, during), 10);
+		await host.page.waitForTimeout(1000);
+		const bansButton = host.page.locator('.btn.bans');
+		const rows = host.page.locator('.ban-dialog .ban-row');
+		const search = host.page.locator('.ban-dialog input');
+		const openBans = async () => {
+			await bansButton.click();
+			await host.page.locator('.ban-dialog').waitFor({ timeout: 5000 });
+		};
+		const inChat = { before: await hears(host, before), during: await hears(host, during), button: await bansButton.innerText() };
+		await openBans();
+		inChat.list = await rows.allInnerTexts();
+		step("the host's page of the chat and the window of the bans", inChat);
+		await shot(host, 'bans-one');
+		if (inChat.before || inChat.during || !/1$/.test(inChat.button) || inChat.list.length !== 1 || !inChat.list[0].includes(guest.login))
+			finding(`the host's page of the chat with the ban: ${JSON.stringify(inChat)}`);
+		await host.page.keyboard.press('Escape');
+		if (await host.page.locator('.ban-dialog').count() || !(await bansButton.count()))
+			finding('Esc does not close the window of the bans and stay on the page of the chat');
+
+		// Many bans: 49 more, the longest names among them, put in the database of the stand, which the lobby reads as it starts.
+		const said = execFileSync('distrobox-host-exec', ['python3', '-I', '-c', `
+import sqlite3, sys, uuid
+db = sqlite3.connect(sys.argv[1] + '/data/lobby.db', timeout=10)
+owner = db.execute('select UserId from Bans where Login = ?', (sys.argv[2],)).fetchone()[0]
+for n in range(1, 50):
+    login = f'WWWWWWWWWWWWWW{n:02}' if n % 10 == 0 else f'Troll_{n:02}'
+    db.execute('insert into Bans (UserId, BannedId, Login, At) values (?, ?, ?, ?)', (owner, str(uuid.uuid4()).upper(), login, f'2026-11-{1 + n % 28:02} 12:00:00'))
+db.commit()
+print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchone()[0])
+`, process.env.QA_STAND, guest.login]).toString().trim();
+		execFileSync('distrobox-host-exec', ['bash', process.env.QA_RESTART_LOBBY, process.env.QA_STAND, new URL(base).port]);
+		await until(host, '50 bans on the button', async () => /50$/.test(await bansButton.innerText()), 30);
+		const after = `after ${Math.floor(Math.random() * 1e6)}`;
+		await until(guest, 'the lobby again', () => visible(guest, 'ONLINE'), 20);
+		await say(guest, after);
+		await shot(host, 'chat-50');
+		for (const [width, height] of [[390, 844], [844, 390]]) {
+			await host.page.setViewportSize({ width, height });
+			await bansButton.scrollIntoViewIfNeeded();
+			await shot(host, `chat-50-${width}x${height}`);
+			const word = await bansButton.locator('span').first().evaluate((e) => ({ shown: e.clientWidth, whole: e.scrollWidth }));
+			if (word.shown < word.whole)
+				finding(`at ${width}x${height} the button of the bans cuts its word: ${JSON.stringify(word)}`);
+		}
+		await openBans();
+		const list = host.page.locator('.ban-list');
+		for (const [width, height] of [[1280, 720], [820, 1180], [390, 844], [844, 390]]) {
+			await host.page.setViewportSize({ width, height });
+			await host.page.waitForTimeout(300);
+			await list.evaluate((e) => e.scrollTo({ top: 0 }));
+			const head = await host.page.locator('.ban-dialog .map-head').evaluate((e) => ['.h3', '.map-close'].map((c) => e.querySelector(c).getBoundingClientRect()).map((b) => Math.round(b.top + b.height / 2)));
+			if (Math.abs(head[0] - head[1]) > 6)
+				finding(`at ${width}x${height} CLOSE is not in the line of the title: ${head}`);
+			await shot(host, `bans-50-${width}x${height}`);
+			const top = await list.evaluate((e) => ({ rows: e.children.length, high: e.clientHeight, whole: e.scrollHeight,
+				cut: [...e.querySelectorAll('.ban-row > span')].filter((n) => n.clientWidth < n.scrollWidth).length }));
+			await rows.last().getByRole('button').scrollIntoViewIfNeeded();
+			const box = await rows.last().getByRole('button').boundingBox();
+			const dialog = await host.page.locator('.ban-dialog').boundingBox();
+			step(`50 bans at ${width}x${height}`, { ...top, last: box, dialog });
+			if (top.rows !== 50 || top.high < 150 || top.whole <= top.high || top.cut)
+				finding(`at ${width}x${height} the window of the bans does not show 50 in a list that scrolls, or cuts names: ${JSON.stringify(top)}`);
+			if (dialog.x < 0 || dialog.y < 0 || dialog.x + dialog.width > width || dialog.y + dialog.height > height || !box || box.y + box.height > dialog.y + dialog.height)
+				finding(`at ${width}x${height} the window of the bans or its last row is out of the page: ${JSON.stringify({ dialog, box })}`);
+		}
+		await host.page.setViewportSize({ width: 1280, height: 720 });
+		await search.fill('troll_1');
+		const some = await rows.allInnerTexts();
+		await shot(host, 'bans-search');
+		await search.fill('nobody has this name');
+		const none = await host.page.locator('.ban-list').innerText();
+		step('the search', { inDatabase: said, some: some.length, none });
+		if (some.length !== 9 || some.some((r) => !r.includes('Troll_1')) || none !== 'No player matches')
+			finding(`the search of the bans: ${JSON.stringify({ some, none })}`);
+		// The page loaded again has the bans too.
+		await host.page.reload();
+		if (await host.page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 10000 }).then(() => true).catch(() => false))
+			await host.page.setInputFiles('input[type=file]', ZH);
+		await host.page.getByRole('button', { name: 'CHAT', exact: true }).waitFor({ timeout: 60000 });
+		await open(host, 'CHAT');
+		await until(host, 'the bans after a reload', async () => /50$/.test(await bansButton.innerText()), 10);
+		if (await hears(host, after))
+			finding("the host reads the banned guest's lines after a reload");
+		await openBans();
+		await search.fill(guest.login.toUpperCase());
+		await rows.getByRole('button', { name: 'Unban', exact: true }).click();
+		await until(host, 'the list without the guest', async () => (await rows.count()) === 0 && /49$/.test(await host.page.locator('.ban-dialog .h3').innerText()), 10);
+		await host.page.locator('.ban-dialog').getByRole('button', { name: 'CLOSE', exact: true }).click();
+		// The lobby keeps the talk of a channel until it starts again: what the guest said since then comes back.
+		await until(host, "the guest's lines once the ban is gone", () => hears(host, after), 10);
+		await createRoom(host, 0, 'China', 'twilight-flame');
+		await open(guest, 'PLAY');
+		await until(guest, 'the new room in the list', async () => (await guest.page.locator('.list-row', { hasText: room }).count()) > 0, 10);
+		const last = await join(guest, room);
+		step('after Unban', last);
+		if (!last.in)
+			finding(`the guest does not come in after Unban: ${last.notice}`);
+		await finish([host, guest, third]);
+	},
 	// Two people: one surrenders and the other plays on; the one left wins alone.
 	async 'two-surrender'() {
 		const host = await newPlayer('host');

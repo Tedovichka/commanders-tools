@@ -48,6 +48,8 @@ PARTS = {
     'lobby-settings': ('l', r'^web/src/(clientSettings|accountSettings|engine)\.ts|^web/src/ui/Settings\.tsx'),
     'lobby-folder': ('l', r'^web/src/(gameCheck|download|zipEntries)\.ts|^web/src/ui/(GameFolder|KeepGame)\.tsx'),
     'lobby-room': ('l', r'(Room|Bot|Slot)[A-Za-z]*\.(cs|tsx?)$'),
+    # The bans of the players: the list, the chat without the banned ones, the page of the chat, and the hub's calls.
+    'lobby-bans': ('l', r'(BanList|BanTests|LobbyHub|Chat[A-Za-z]*|Home)\.(cs|tsx?)$'),
     'lobby-match': ('l', r'(Match|Wait|Watch|Spectat|Result|Tunnel|Node)[A-Za-z]*\.(cs|tsx?)$'),
     'logic-contain': ('e', r'(Contain|Parachute|Unmanned|SpecialPower|ObjectStatus|UpgradeSync|Upgrade|CommandSet|ClientTrace)'),
     'logic-looks': ('e', r'(StructureCollapse|JetAIUpdate|FloatUpdate|DeployStyleAIUpdate|HackInternetAIUpdate|BattlePlanUpdate|'
@@ -101,6 +103,8 @@ CASES = {
     # WebGPU by default and WebGL 2 where it does not start: the lobby's settings and the engine page's start.
     'renderer-default': ['web-device', 'web-page', 'lobby-settings'],
     'quick-bots': ['lobby-room'],
+    # The host kicks and bans, the chat without the banned player and the list of the bans on the page of the chat.
+    'kick-ban': ['lobby-room', 'lobby-bans'],
     'wait-ui': ['engine-net', 'lobby-match'],
     'watch-stream': ['engine-net', 'web-page', 'lobby-match'],
     'paradrop': ['logic-contain', 'engine-net'],
