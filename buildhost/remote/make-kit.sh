@@ -180,6 +180,19 @@ if [ -n "$NATIVE_LINUX_BUNDLE" ]; then
 	mkdir -p "$SERVER/site/download"
 	cp "$NATIVE_LINUX_BUNDLE" "$SERVER/site/download/$LINUX_BUNDLE_NAME"
 fi
+# The apps for macOS and Android carry an engine of their own and do not update themselves: each names the engine that it is
+# for, and the lobby tells an app of another engine than the site's to download the site's. A kit of another engine with
+# the app of before would offer that same app again, without what the new engine has, as every kit from v318 to v377 did:
+# such a kit is refused. make-apps.sh of the editing machine builds both. OLD_APPS=1 takes them as they are, for a kit that
+# no player gets.
+other_engine() {
+	local what="$1" file="$2" engine="$3"
+	[ -n "$engine" ] && [ "$engine" != "?" ] && [[ "$GAME_COMMIT" == "$engine"* ]] && return 0
+	echo "$what in $file is for the engine ${engine:-(not named)}, and this kit's engine is $GAME_COMMIT" >&2
+	[ "${OLD_APPS:-0}" = 1 ] && { echo "WARNING: taken as it is (OLD_APPS=1): not a kit for the players." >&2; return 0; }
+	echo "build it for this engine first: make-apps.sh $GAME_COMMIT v$VERSION on the editing machine. No kit is made." >&2
+	exit 1
+}
 # The app for Android (the engine's android/tools/package-apk.sh, signed with the release key that stays on the build host), which
 # the lobby offers to an Android browser at /download/android/CommandersOnline.apk (Android plays in the app,
 # not in the browser). The release APK kept on the build host, or ANDROID_APK; a kit without it offers none.
@@ -192,6 +205,11 @@ if [ -f "$ANDROID_APK" ]; then
 	# Its line of VERSION.txt names its content: a new APK goes to a place by it (deploy-parts.py), even with the game's
 	# commit the same, as it did not before (v306: the page offered the app, and the file was not there).
 	ANDROID_LINE="Android app: sha256 $(sha256sum "$ANDROID_APK" | cut -c1-16) at site/download/android/CommandersOnline.apk"
+	# The commit of its own engine (assets/version.txt; none in an APK of before 28 Dec 2026).
+	ANDROID_ABOUT="$(unzip -p "$ANDROID_APK" assets/version.txt 2>/dev/null | cut -d' ' -f2 | tr '\n' ' ' || true)"
+	ANDROID_FOR="$(echo "$ANDROID_ABOUT" | cut -d' ' -f2)"
+	ANDROID_LINE="$ANDROID_LINE, ${ANDROID_ABOUT%% *} for the engine ${ANDROID_FOR:-?}"
+	other_engine "the app for Android" "$ANDROID_APK" "$ANDROID_FOR"
 fi
 # The app for macOS (the engine's macos/tools/package.sh, which builds it on a Mac: Apple Silicon, macOS 26 or newer, signed
 # ad hoc, so a Mac asks its owner to allow it in System Settings the first time). The site offers it at
@@ -205,10 +223,7 @@ if [ -f "$MAC_APP" ]; then
 	# Its line of VERSION.txt names its content, as the line of the app for Android: a new zip goes to a place by it
 	# (deploy-parts.py), even with the game's commit the same.
 	MAC_LINE="Mac app: sha256 $(sha256sum "$MAC_APP" | cut -c1-16) at site/download/CommandersOnline-mac.zip"
-	# The app has its own engine and does not update itself: it names the site's engine that it was built for (its
-	# Contents/Resources/version.txt, "site <commit>"), and the lobby tells an app of another engine than the site's to
-	# download the site's app. A kit of another engine with the app of before would offer that same app again: said
-	# here, loudly. The app is built again on a Mac (the engine's macos/tools/package.sh) and the kit made again.
+	# The site's engine that it was built for: its Contents/Resources/version.txt, "site <commit>".
 	MAC_ABOUT="$(python3 -I -c 'import sys, zipfile
 try:
     text = zipfile.ZipFile(sys.argv[1]).read("CommandersOnline.app/Contents/Resources/version.txt").decode()
@@ -218,14 +233,7 @@ about = dict(line.split(" ", 1) for line in text.splitlines() if " " in line)
 print(about.get("version", "?"), about.get("commit", "?"), about.get("site", "?"))' "$MAC_APP")"
 	MAC_SITE="${MAC_ABOUT##* }"
 	MAC_LINE="$MAC_LINE, ${MAC_ABOUT%% *}-$(echo "$MAC_ABOUT" | cut -d' ' -f2) for the engine $MAC_SITE"
-	case "$GAME_COMMIT" in
-	"$MAC_SITE"*) ;;
-	*)
-		echo "WARNING: the app for macOS in $MAC_APP is for the engine $MAC_SITE, and this kit's engine is $GAME_COMMIT:" >&2
-		echo "WARNING: the lobby will tell its players to download the app, and the site will offer them this same one." >&2
-		echo "WARNING: build it again on a Mac for this engine (macos/tools/package.sh of the engine), then make the kit again." >&2
-		;;
-	esac
+	other_engine "the app for macOS" "$MAC_APP" "$MAC_SITE"
 fi
 # GPL-3.0 (section 6d): the Corresponding Source of the engine in the apps and the engine page, offered from the same
 # place as they are: site/download/source/, with the licence beside it, and named in index.json. make-kits.sh of the

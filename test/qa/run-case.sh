@@ -117,6 +117,21 @@ case "$CASE" in
 	contra-laser-fence) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' 'rank 3' \
 		'science SCIENCE_LaserFenceSupport1' \
 		'object Lazr_AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' > "$NEXT" ;;
+	# Tournament Desert: a Humvee drives from the start of the USA player past a barracks of the bot 560 away and back, and
+	# three Missile Defenders stand at the start for a group of Ctrl and a number.
+	save-vision|save-vision-shroud|save-vision-off) mkdir -p "$STAND/data/matches"; MID=760; printf '%s\n' 'origin start' 'money 10000' \
+		'object AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' \
+		'object AmericaInfantryMissileDefender 60 -60 0 0 1 0 -1 2 0 -' \
+		'object AmericaInfantryMissileDefender 60 0 0 0 1 0 -1 3 0 -' \
+		'object AmericaInfantryMissileDefender 60 60 0 0 1 0 -1 4 0 -' \
+		'object AmericaVehicleHumvee 120 40 0 0 1 0 -1 5 0 -' \
+		'move 5 AmericaVehicleHumvee 440 0' \
+		'move 25 AmericaVehicleHumvee 120 40' \
+		> "$NEXT"
+		[ "$CASE" != save-vision-shroud ] || echo 'shroud 2' >> "$NEXT"
+		[ "$CASE" = save-vision-off ] || printf '%s\n' 'slot 1' 'origin start' \
+			'object ChinaCommandCenter -150 0 0 0 1 0 -1 6 0 -' \
+			"object ChinaBarracks $((2 * MID - 560)) 0 0 0 1 0 -1 7 0 -" >> "$NEXT" ;;
 	# Three Missile Defenders and two Humvees, which are faster, for a formation (Ctrl+F).
 	formation) mkdir -p "$STAND/data/matches"; printf '%s\n' 'origin start' 'money 10000' \
 		'object AmericaCommandCenter -220 0 0 0 1 0 -1 1 0 -' \
@@ -138,7 +153,7 @@ cp "$HERE/qa.mjs" "$OUT/qa.mjs"
 ln -sfn "$PW_MODULES" "$OUT/node_modules"
 BOX=(distrobox enter commanders-web --)
 ENV=(QA_STAND="$STAND" QA_KILL_MATCH="$HERE/kill-match.sh" QA_RESTART_LOBBY="$HERE/restart-lobby.sh")
-for name in QA_SHOTS QA_IDLE_MS QA_CUT_SECONDS QA_ESC_MATCHES QA_FRAME_WINDOW QA_GUEST_WAITS QA_CAMERA QA_ZH QA_PARADROP_CLICK; do
+for name in QA_SHOTS QA_IDLE_MS QA_CUT_SECONDS QA_ESC_MATCHES QA_FRAME_WINDOW QA_GUEST_WAITS QA_CAMERA QA_ZH QA_PARADROP_CLICK QA_BORDER_MAP QA_EXPLORE_FRAMES; do
 	[ -n "${!name:-}" ] && ENV+=("$name=${!name}")
 done
 case "$CASE" in

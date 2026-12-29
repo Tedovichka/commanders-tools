@@ -14,7 +14,7 @@ export COPYFILE_DISABLE=1
 PROTECT="--filter='P /.source' --filter='P /build*/' --filter='P /publish/' --filter='P /deploy/site/app/' --filter='P node_modules/' \
 --filter='P bin/' --filter='P obj/' --filter='P /*.log'"
 # The variables that the scripts there take, passed on when set here.
-PASS_ON=(CPUS_BUILD BUILD_JOBS RELEASE KIT_VERSION WEB_BUILD ENGINE_PATH TESTS KITS STAGING_DIR STAGING_PORT MODS MOD_LINKS KIT_XZ TEST_GAMES MAX_GAMES PROTOCOL)
+PASS_ON=(CPUS_BUILD BUILD_JOBS RELEASE KIT_VERSION WEB_BUILD ENGINE_PATH TESTS KITS STAGING_DIR STAGING_PORT MODS MOD_LINKS KIT_XZ TEST_GAMES MAX_GAMES PROTOCOL OLD_APPS)
 
 # install_remote: the scripts of remote/ into ~/commanders-host/build-infra/bin there, with the README.
 install_remote() {

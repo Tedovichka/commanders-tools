@@ -762,6 +762,119 @@ async function openSaves(page, index = 0) {
 	return (await row.waitFor({ timeout: 15000 }).then(() => true).catch(() => false)) ? row : null;
 }
 
+/** The cases save-vision*: the stand scenario save-vision of run-case.sh, where a Humvee drives from the start of the player
+ * and comes back, and three Missile Defenders make group 1. Then Save and exit, RESUME on a new page and a reload of the
+ * page: the client must have the same of the map, of the enemy's structures and of the groups each time. The VISION lines of
+ * the trace tell what it has; explored() says whether the first of them shows what the case is about. */
+const BORDER_MAP = process.env.QA_BORDER_MAP || 'aod-general-his-army-final-remade';
+async function saveVision(map, choices, explored) {
+	const TRACE = '/tmp/save-vision.trace';
+	const ACTIONS = '/tmp/save-vision.actions';
+	const SOLDIER = 'AmericaInfantryMissileDefender';
+	const p = await newPlayer('qa', { engineArgs: `-clientTrace ${TRACE} -clientTracePlay -clientTraceActions ${ACTIONS}` });
+	const page = p.page;
+	const writeActions = async (text) => {
+		await poll(p, async () => await engineFrame(p)?.evaluate(() => typeof window.commanders?.writeEngineFile === 'function').catch(() => false), 60);
+		await engineFrame(p).evaluate(([path, t]) => window.commanders.writeEngineFile(path, new TextEncoder().encode(t)), [ACTIONS, text]);
+	};
+	const readTrace = async () => (await engineFrame(p)?.evaluate(async (path) => {
+		const data = await window.commanders.readEngineFile(path).catch(() => null);
+		return data ? new TextDecoder().decode(data) : '';
+	}, TRACE).catch(() => '') ?? '').split('\n');
+	// The last VISION line: cells in the shroud, the structures of the enemies hidden, in the fog and in sight, the groups.
+	const vision = async () => {
+		// The last line may still be on its way into the file.
+		const l = (await readTrace()).slice(0, -1).filter((line) => / VISION /.test(line)).pop();
+		const m = l?.match(/^(\d+) .*VISION border=(\d+) cells=(\d+)x(\d+) shroud=(\d+) fog=(\d+) sight=(\d+) enemy=(\d+)\/(\d+)\/(\d+) groups=(\S+)/);
+		return m ? { frame: +m[1], border: +m[2], cells: m[3] * m[4], shroud: +m[5], fog: +m[6], sight: +m[7], hidden: +m[8], inFog: +m[9], inSight: +m[10], groups: m[11] } : null;
+	};
+	const reload = async () => {
+		await page.reload();
+		if (await page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 15000 }).then(() => true).catch(() => false))
+			await page.setInputFiles('input[type=file]', ZH);
+	};
+	const picture = async (name) => page.screenshot({ path: `${out}/${p.name}-${name}.png` }).catch(() => {});
+	// What must be there again: as much of the map in the shroud, the enemy's structures, the group.
+	const check = (what, before, now) => {
+		step(what, now);
+		if (!now)
+			finding(`${what}: no VISION line in the trace`);
+		else {
+			if (Math.abs(now.shroud - before.shroud) > before.cells * 0.01 || now.fog > before.fog + before.cells * 0.03)
+				finding(`${what}: ${now.shroud} of ${now.cells} cells are in the shroud and ${now.fog} in the fog, ${before.shroud} and ${before.fog} were before`);
+			if (now.inFog + now.inSight < before.inFog + before.inSight)
+				finding(`${what}: the client shows ${now.inFog} structures of the enemy in the fog and ${now.inSight} in sight, ${before.inFog} and ${before.inSight} before`);
+			if (now.groups !== before.groups)
+				finding(`${what}: the groups are ${now.groups}, they were ${before.groups}`);
+		}
+	};
+	await createRoom(p, 0, 'USA', map, process.env.QA_GAME, choices);
+	// The bots of a map of its own waves are in the room already.
+	const easy = page.getByRole('button', { name: '+ Easy', exact: true }).first();
+	if (map !== BORDER_MAP) {
+		await easy.click();
+		await page.waitForTimeout(600);
+	}
+	await writeActions(`1s vision 15\n3s selectall ${SOLDIER}\n`);
+	await startAndShow(p);
+	await until(p, 'the soldiers selected (trace)', async () => (await readTrace()).some((l) => / ACTION selectall /.test(l)), 60);
+	await page.waitForTimeout(500);
+	await page.keyboard.press('Control+1');
+	// The Humvee is back 50 s after the start.
+	await poll(p, async () => ((await vision())?.frame ?? 0) > Number(process.env.QA_EXPLORE_FRAMES || 55 * 30), 90);
+	await picture('explored');
+	const before = await vision();
+	step('explored', before);
+	if (!before || !explored(before))
+		finding(`the map is not as this case needs it: ${JSON.stringify(before)}`);
+	else if (before.groups !== '1:3')
+		finding(`Ctrl+1 did not make a group of the three soldiers: ${before.groups}`);
+	await page.mouse.click(640, 300);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Save and exit', exact: true }).waitFor({ timeout: 10000 });
+	const tExit = Date.now();
+	await page.getByRole('button', { name: 'Save and exit', exact: true }).click();
+	await watchEnd(p, tExit, 60);
+	writeFileSync(`${out}/save-vision.trace`, (await readTrace()).join('\n'));
+	await backToLobby(p);
+	// A page of its own for the game of the save: the trace of an engine ends with its first match.
+	await reload();
+	const row = await openSaves(page, 0);
+	if (!row || !before) {
+		finding(`the SAVES page does not list the save of Save and exit: ${JSON.stringify(await look(p))}`);
+		await finish([p]);
+		return;
+	}
+	await row.click();
+	await page.getByRole('button', { name: 'RESUME', exact: true }).click();
+	await writeActions('0s vision 15\n');
+	await startAndShow(p);
+	await poll(p, async () => ((await vision())?.frame ?? 0) > before.frame + 60, 30);
+	await page.waitForTimeout(2000);
+	check('the game of the save', before, await vision());
+	await picture('resumed');
+	writeFileSync(`${out}/save-vision-resumed.trace`, (await readTrace()).join('\n'));
+	await reload();
+	await until(p, 'BACK TO THE GAME after the reload', () => page.getByRole('button', { name: 'BACK TO THE GAME', exact: true }).first().isVisible(), 60);
+	await writeActions('0s vision 15\n');
+	await page.getByRole('button', { name: 'BACK TO THE GAME', exact: true }).first().click();
+	await until(p, 'the match again', () => page.evaluate(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true), 60);
+	await poll(p, async () => (await vision()) !== null, 20);
+	await page.waitForTimeout(3000);
+	check('after a reload of the page', before, await vision());
+	// The group answers its number: the soldiers are selected.
+	await page.mouse.click(640, 300);
+	await page.keyboard.press('1');
+	const selected = await poll(p, async () => new RegExp(`SELECTION n=3 .*${SOLDIER}`).test((await readTrace()).filter((l) => / SELECTION /.test(l)).pop() ?? ''), 10);
+	if (selected === null)
+		finding(`the key 1 did not select the three soldiers after the reload: ${(await readTrace()).filter((l) => / SELECTION /.test(l)).pop() ?? 'no selection'}`);
+	await picture('reloaded');
+	await clientLog(p, 'end');
+	writeFileSync(`${out}/save-vision-reloaded.trace`, (await readTrace()).join('\n'));
+	await watchEnd(p, await surrender(p), 60);
+	await finish([p]);
+}
+
 // The saves that the SAVES tab lists a few seconds after the lobby came back: the list comes after each ending.
 async function savesLeft(page) {
 	await page.getByRole('button', { name: 'SAVES', exact: true }).first().click();
@@ -1570,6 +1683,22 @@ const cases = {
 		if (left > 0)
 			finding(`the match of RESUME ended with a result, yet SAVES still lists ${left} saves of it or of the match before`);
 		await finish([p]);
+	},
+	// What a player explored and his groups of Ctrl and a number, in the game of his save and after a reload of the page
+	// (29/12: the explored map was black again and the groups were empty, since only the server had them): see saveVision.
+	// Tournament Desert, whose map is explored from the start: the barracks of the bot that a Humvee saw stays in the fog.
+	async 'save-vision'() {
+		await saveVision('tournament-desert', {}, (now) => now.inFog > 0);
+	},
+	// The same after the scenario's "shroud" (the script action MAP_SHROUD_ALL): the map is in the shroud but for what the
+	// units of the player explored since.
+	async 'save-vision-shroud'() {
+		await saveVision('tournament-desert', {}, (now) => now.fog > 0 && now.shroud > now.cells * 0.3);
+	},
+	// A room with the fog of war off, on a map whose scripts switch its border as the game starts, which put all of it in the
+	// shroud: nothing of it is in the shroud or in the fog.
+	async 'save-vision-off'() {
+		await saveVision(BORDER_MAP, { 'FOG OF WAR': 'Off' }, (now) => now.border !== 0 && now.shroud === 0 && now.fog === 0);
 	},
 	// A person against a bot whose tab closes for good: the match waits RejoinWindowSeconds, then ends as saved, and SAVES
 	// lists it. RESUME plays on; he pauses, his tab closes, and he starts another match instead: the paused one ends as saved
@@ -3765,10 +3894,12 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		const speeds = {};
 		for (const [unit, at] of Object.entries(places)) {
 			speeds[unit] = 0;
-			for (const [frame, [x, y]] of at) {
-				const next = at.get(frame + fps);
-				if (next)
-					speeds[unit] = Math.max(speeds[unit], Math.hypot(next[0] - x, next[1] - y));
+			// The frame a second later, or the next one that the client showed: at the speed of the stand it shows one of four.
+			const frames = [...at.keys()].sort((a, b) => a - b);
+			for (const frame of frames) {
+				const later = frames.find((f) => f >= frame + fps);
+				if (later !== undefined && later < frame + 2 * fps)
+					speeds[unit] = Math.max(speeds[unit], Math.hypot(at.get(later)[0] - at.get(frame)[0], at.get(later)[1] - at.get(frame)[1]) * fps / (later - frame));
 			}
 			speeds[unit] = Math.round(speeds[unit] * 10) / 10;
 		}

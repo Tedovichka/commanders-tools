@@ -58,6 +58,8 @@ PARTS = {
     'logic-tpatch': ('e', r'(ProductionUpdate|GUI/ControlBar/|GameLogicDispatch|ClientTrace|^tools/tedovichka-patch/)'),
     # The formations of a player: the server's groups and their speed, the letter of the client's drawables.
     'logic-formation': ('e', r'(GameLogic/AI/(AIGroup|AIStates)\.cpp|GameClient/Drawable\.cpp|CommandXlat|MetaEvent|ClientTrace)'),
+    # What a player explored and his groups: the shroud, the scripts that reveal the map, the groups of Ctrl and a number.
+    'logic-vision': ('e', r'(PartitionManager|ExploredRows|ScriptEngine/Script(Actions|Engine)\.cpp|/Squad\.|ClientTrace)'),
     # Who may select what: Object::isSelectable, the drones that SlavedUpdate keeps, the client's selection.
     'logic-select': ('e', r'(GameLogic/Object/Object\.cpp|SlavedUpdate|SelectionXlat|ClientTrace)'),
     # What the scripts of a map show: the popup of a message, the UI that the server's scripts send the clients.
@@ -95,6 +97,10 @@ CASES = {
     # Save game of the menu of the match, the saved games of the Games page, RESUME and the load of the save on the server.
     'save-resume': MATCH,
     'save-exit': MATCH,
+    # The explored map, the enemy's structures in the fog and the groups of Ctrl and a number, after a load and a reload.
+    'save-vision': ['logic-vision', 'engine-net', 'web-page'],
+    'save-vision-shroud': ['logic-vision', 'engine-net', 'web-page'],
+    'save-vision-off': ['logic-vision', 'engine-net', 'web-page'],
     # The tab of a player against bots closes: his match ends as saved (MatchWaits, AuthoritativeServer), as does one he leaves for another.
     'solo-away': MATCH,
     'network-stall': ['engine-net', 'web', 'lobby-server'],

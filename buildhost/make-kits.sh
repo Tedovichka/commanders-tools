@@ -14,6 +14,8 @@
 #   GAME_COMMIT builds the three by the tree's tools/build-all (into all/<commit> of the build folder there, incrementally,
 #   from one checkout), and the kit names that commit for all; SERVER_* and WEB_* are then not used. The lobby is then
 #   that of unify/native by default (<work>/Lobby-unify), which finds the native shell at run time.
+#   The apps for macOS and Android are built for that commit too (make-apps.sh). OLD_APPS=1 takes those of before, for a kit
+#   that no player gets.
 # Mods: each build of ~/commanders-kits/inputs/mods/<id> there (the lobby's tools/mods/build-mod.sh) goes into the kit when
 # the lobby has the games of mods (tools/mods/make-mod-index.py), in both modes; MODS="contra" names them, MODS="" none:
 #   GAME_COMMIT=<commanders/main> LOBBY_TREE=<work>/Lobby-games LOBBY_BRANCH=games/next MODS=contra ./make-kits.sh
@@ -32,6 +34,17 @@ LOBBY_DEST="buildroot/lobby/$(name "$LOBBY_TREE")"
 install_remote
 if [ -n "${GAME_COMMIT:-}" ]; then
 	GAME_TREE="${GAME_TREE:-$HOME/work/GeneralsGameCode-unify}"
+	# The apps for macOS and Android, which carry an engine of their own, for the same commit (make-apps.sh), while the rest
+	# builds. A kit of WORKTREE takes those of before (OLD_APPS, make-kit.sh): it is not for the players.
+	APPS_PID=""
+	if [ "$GAME_COMMIT" = WORKTREE ]; then
+		OLD_APPS="${OLD_APPS:-1}"
+	elif [ "${OLD_APPS:-0}" != 1 ]; then
+		APPS_LOG="$(mktemp)"
+		NEXT="v$(( $("${SSH[@]}" "cat ${KITS:-commanders-kits}/version.txt") + 1 ))"
+		GAME_TREE="$GAME_TREE" "$HERE/make-apps.sh" "$GAME_COMMIT" "$NEXT" > "$APPS_LOG" 2>&1 & APPS_PID=$!
+	fi
+	export OLD_APPS="${OLD_APPS:-0}"
 	# Its last line is the folder of the build there.
 	BUILT="$(BRANCH="${GAME_BRANCH:-}" "$GAME_TREE/tools/build-all/build-all.sh" "$GAME_COMMIT" server web windows shell shell-linux | tee /dev/stderr | tail -1)"
 	# The protocol of the commit: the kit takes the recordings of the benchmark of that protocol (make-kit.sh).
@@ -57,6 +70,11 @@ if [ -n "${GAME_COMMIT:-}" ]; then
 		rm -rf "$S"
 	else
 		echo "WARNING: a kit of WORKTREE has no published source: not for the site (GPL-3.0)." >&2
+	fi
+	if [ -n "$APPS_PID" ]; then
+		wait "$APPS_PID" || { cat "$APPS_LOG" >&2; exit 1; }
+		cat "$APPS_LOG" >&2
+		rm -f "$APPS_LOG"
 	fi
 	KIT="$(remote make-kit.sh --built "$BUILT" "$LOBBY_DEST" | tee /dev/stderr | tail -1)"
 else
