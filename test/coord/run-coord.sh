@@ -22,6 +22,13 @@
 #                     between runs (downloaded only for a new version; SUITE_FRESH_MODS=1 downloads it anew); in each
 #                     match, the engine misses no label of the mod's own string table (lib/mod-strings.py) and holds
 #                     its middle and last ones (games-mod.mjs). contra is mod-contra.
+#   zhr-client        Zero Hour Reforged with the client of its own through the lobby, from the game kept in the browser
+#                     (without its music): download, room, match against a computer player, the general's powers, the menu, the score screen with its tabs, back in the lobby; WebGPU
+#   zhr-tour          Zero Hour Reforged played by a script with the mouse and the keys (zh-reforged/client/lab): the kit's
+#                     page and server against the mod's own engine alone, in the same page: what is said, heard, shown,
+#                     selected, built and jerks. Only what known.json explains may differ. ZHR_TOURS, ZHR_ARMIES choose
+#   zhr-watch         the same as watch-contra for Zero Hour Reforged: its own client reads the broadcast of the relay
+#   zhrm-watch        the same as watch-contra for Zero Hour Remastered, whose engine draws on WebGPU by itself
 #   watch-contra      WATCH on a match of Contra from a browser without it (--mods; needs a kit with Contra): it asks
 #                     first and starts nothing before DOWNLOAD AND WATCH; then Contra downloads, the engine watches on
 #                     its data (the catalog's checksum), STOP WATCHING and a room of the
@@ -52,7 +59,7 @@ run() {
 		sed -i "s#'--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl'#'--use-angle=swiftshader', '--enable-unsafe-swiftshader'#" "$OUT/$script"
 	fi
 	LOGS+=("$OUT/$name.out")
-	distrobox enter commanders-web -- env "${env[@]}" nice -n "$NICE" taskset -c "$CPUS" node "$OUT/$script" "$@" > "$OUT/$name.out" 2>&1
+	distrobox enter commanders-web -- env ${QA_GPU:+QA_GPU=$QA_GPU} "${env[@]}" nice -n "$NICE" taskset -c "$CPUS" node "$OUT/$script" "$@" > "$OUT/$name.out" 2>&1
 	local rc=$?
 	[ $rc -ne 0 ] && RC=$rc
 	return $rc
@@ -135,6 +142,37 @@ case "$CHECK" in
 		must "mod-$ID-again" "strings: "
 		[ -n "$FWD" ] && kill "$FWD" 2>/dev/null
 		[ "$P" = "$OUT/profile" ] && rm -rf "$P" ;;
+	zhr-client)
+		# The points are of the page of 1600x900: EXIT GAME of the menu, its confirmation, the tabs and EXIT of the score screen.
+		run zhr-client MOD=zh-reforged KEEP=1 ARMY="${ZHR_ARMY:-China}" \
+			CLICKS="${ZHR_CLICKS:-star:1561,712 closed:key:Escape menu:key:Escape exit:800,476 yes:${ZHR_YES:-1000,517} score:wait:4000 graphs:1348,57 order:1484,57 out:1424,834 ending:lobby:60000}" \
+			coord-generals.mjs "$URL" "$OUT/shots" "$OUT/profile" first chrome
+		must zhr-client "the game kept in the browser"
+		must zhr-client "the match of zh-reforged shows"
+		must zhr-client "the lobby shows the ending"
+		# The score screen is the game's own and stays until its EXIT.
+		grep -q -- "order: no frame of the engine" "$OUT/zhr-client.out" && FINDINGS+=("zhr-client: the score screen of the game was gone before its EXIT")
+		rm -rf "$OUT/profile" ;;
+	zhr-tour)
+		LAB="$LT/zhr/lab"; P="$OUT/page"; KIT="$(readlink -f "$STAND/kit")"; MODS="$KIT/site/mods/zh-reforged"
+		mkdir -p "$P/mod"; cp -rs "$KIT"/site/engine/zhr-*/. "$P/"
+		ln -s "$(ls -t "$MODS"/*/Overlay.big | head -1)" "$P/mod/Overlay.big"
+		printf '{"archives": ["Overlay.big"], "sizes": {"Overlay.big": %s}}' "$(stat -Lc %s "$P/mod/Overlay.big")" > "$P/mod/index.json"
+		LOGS+=("$OUT/zhr-tour.out")
+		# Which sounds and particles only one of the two had is chance in so few matches: the log has them, and they fail nothing.
+		tours() { PAGE="$P" SERVER_BINARY="$KIT/game/commanders-server" MOD_DIR="$KIT/game/mods/zh-reforged" AGAIN=1 bash "$LAB/sweep-remote.sh" "$@" >> "$OUT/zhr-tour.out" 2>&1; }
+		tours suite "${ZHR_TOURS:-battle:50 orders:100 tech:80 powers:60:each=6}" "${ZHR_ARMIES:-3 2 4}"
+		tours motion "${ZHR_MOTION_TOURS:-fly:150 shots:95 deaths:190 looks:100}" "${ZHR_MOTION_ARMIES:-2}"
+		grep -q "^== .* [1-9][0-9]* differences\|no result of" "$OUT/zhr-tour.out" && RC=1
+		must zhr-tour "sweep suite: "
+		must zhr-tour "sweep motion: "
+		while IFS= read -r line; do FINDINGS+=("zhr-tour: ${line:0:240}"); done < <(grep "^== .* [1-9][0-9]* differences\|no result of" "$OUT/zhr-tour.out") ;;
+	zhrm-watch)
+		run zhrm-watch MOD=zh-remastered coord-watch-contra.mjs "$URL" "$OUT/shots"
+		must zhrm-watch "PASS" ;;
+	zhr-watch)
+		run zhr-watch MOD=zh-reforged coord-watch-contra.mjs "$URL" "$OUT/shots"
+		must zhr-watch "PASS" ;;
 	watch-contra)
 		run watch-contra coord-watch-contra.mjs "$URL" "$OUT"
 		must watch-contra "PASS" ;;

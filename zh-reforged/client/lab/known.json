@@ -1,0 +1,16 @@
+[
+	{"tour": "menus", "result": "(menu of the match|ways out)(\\..*)?", "what": "(reference only: (RESTART GAME|SAVE/LOAD)|server only: (SAVE GAME|SAVE AND EXIT))", "why": "the server saves the match, and nothing restarts one"},
+	{"tour": "menus", "result": "after the match\\.texts", "what": "reference only: SAVE REPLAY", "why": "the lobby keeps the replay of every match"},
+	{"tour": "menus", "result": "options\\.texts", "what": "(reference|server) only: .*(\\.|briefing voice still).*", "why": "the help of the option that the mouse happens to be over, which follows the place of the button in that menu"},
+	{"tour": "shots", "result": ".*\\.speed~", "what": "(reference None.*|.*server None)", "why": "the speed is measured only of flights over half a second, and this one lasts about that"},
+	{"tour": "orders|tech|powers|battle", "result": "PLACE_BEACON\\..*", "what": ".*", "why": "their engine has beacons only in a match over the network"},
+	{"tour": "powers", "result": ".*\\.said", "what": "server only: READY", "why": "the scenario of the match makes the powers ready again and again"},
+	{"tour": "all", "result": "sounds", "what": "reference only: Eva\\w+_GeneralLevelUp", "why": "the scenario gives the rank before the player joins"},
+	{"tour": "all", "result": "sounds", "what": "server only: Eva\\w+_UnitLost", "why": "the scenario takes the units of the start away after the player joined"},
+	{"tour": "all", "result": "particles", "what": "reference only: (BigMissileSteam|ParticleUplinkCannon_\\w*Flare|ParticleUplinkCannon_LaserBaseReadyToFire)", "why": "the superweapon of the match is ready before the player joins: they are made before the counts begin"},
+	{"tour": ".*", "result": "motion", "what": "state .*: (.*FIRING_A.*|.*BETWEEN_FIRING_SHOTS_A.*) for [234]\\d ms.*", "why": "a shot of a gun in the last frame before its state ends, a matter of chance in both games"},
+	{"tour": ".*", "result": "motion", "what": "state .*: (MOVING|TURRET_ROTATE) for (\\d\\d|1\\d\\d|2\\d\\d) ms.*", "why": "a turret that looks around when idle and a tank that shifts by a step: both games have them, now this kind of vehicle, now that"},
+	{"tour": "all", "result": "particles", "what": "server only: Heroic\\w+", "why": "the scenario of the match gives ranks, which a unit put on the map of their engine does not get"},
+	{"tour": "tech", "result": "(unfinished|objects at the end|buttons of .*|places .*|.* makes .*)", "what": "(reference None.*|.*server None|reference only: .*|server only: .*)", "why": "what is built last depends on which builder was free and how far it drove; a run of 170 seconds builds all of it in both"},
+	{"tour": "select", "result": "a fake becomes real\\..*", "what": ".*", "why": "the building stays selected when it becomes real, which their engine loses"}
+]

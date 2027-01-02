@@ -47,6 +47,10 @@ Lobby__GameServer__Settings__groupSpots=point
 EOF
 sudo install -o commanders-node -g commanders-node -m 600 ~/commanders-server/data/node-key "$ROOT/data/node-key"
 sudo bash "$ROOT/releases/$KIT/install-node-colors.sh" "$ROOT" commanders-node
+# 8 GB for the lobby, this node and the small one beside the lobby (local-node-setup.sh, 3000M).
+sudo mkdir -p /etc/systemd/system/commanders-node@.service.d
+printf '[Service]\nMemoryMax=3500M\nOOMScoreAdjust=300\n' | sudo tee /etc/systemd/system/commanders-node@.service.d/limits.conf > /dev/null
+sudo systemctl daemon-reload
 sudo -u commanders-node ln -sfn "releases/$KIT" "$ROOT/blue"
 sudo -u commanders-node ln -sfn blue "$ROOT/current"
 sudo systemctl enable --now commanders-node@blue 2>&1 | grep -v '^Created symlink' || true

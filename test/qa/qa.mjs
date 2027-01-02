@@ -21,7 +21,7 @@
 // case expects of a timer comes from the server.cfg of its match (serverCfg), the scripted waits are seconds, not
 // minutes (IDLE), and screenshots are taken only once a case has a finding (QA_SHOTS=all: always).
 import { chromium } from 'playwright';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const [caseName, base, out] = process.argv.slice(2);
@@ -53,17 +53,29 @@ function save() {
 	writeFileSync(`${out}/record.json`, JSON.stringify(record, null, 1) + '\n');
 }
 
+// QA_GAME="Zero Hour Reforged": a mod with an engine of its own. Its engine draws with WebGPU, the browser keeps its
+// files, and the menu of the match and the score screen are windows of the game, which the lobby has not: their places come
+// from the engine (-lab, window.commandersLab), and the mouse of the page presses them.
+const OWN_ENGINE = /Reforged/.test(process.env.QA_GAME ?? '');
+// QA_GAME="Zero Hour Remastered": our engine with a renderer on Direct3D 11 of its own, which draws on WebGPU; the menu, the
+// saves and the score are the lobby's.
+const OWN_RENDERER = /Remastered/.test(process.env.QA_GAME ?? '');
+// QA_GPU=webgl: the engines of those two in a browser without WebGPU, where they draw on WebGL 2.
+const WITHOUT_WEBGPU = process.env.QA_GPU === 'webgl';
+
 // WebGL on ANGLE over the driver's OpenGL; the case of the renderer needs WebGPU too, on Vulkan.
 // QA_CHANNEL=chrome and QA_BROWSER_ARGS (one string): another browser and its flags, as for a GPU on Metal without Vulkan.
-const browser = await chromium.launch({ channel: process.env.QA_CHANNEL || 'chromium', headless: true, args: process.env.QA_BROWSER_ARGS ? process.env.QA_BROWSER_ARGS.split(' ') : caseName === 'renderer-change' || caseName === 'laser-beams-webgpu' || caseName === 'gla-build-webgpu'
-	? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--autoplay-policy=no-user-gesture-required']
-	: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ channel: process.env.QA_CHANNEL || 'chromium', headless: true, args: process.env.QA_BROWSER_ARGS ? process.env.QA_BROWSER_ARGS.split(' ') : !WITHOUT_WEBGPU && (OWN_ENGINE || OWN_RENDERER) || caseName === 'renderer-change' || caseName === 'laser-beams-webgpu' || caseName === 'gla-build-webgpu'
+	? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--autoplay-policy=no-user-gesture-required', '--mute-audio']
+	: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'] });
 
 /** Every player of the case, for what is kept when it breaks. */
 const players = [];
 
 /** A player: a page of the lobby with the game folder given and a new test account signed in. */
 async function newPlayer(name, options = {}) {
+	if (OWN_ENGINE || OWN_RENDERER)
+		options = { folderAccess: true, ...(OWN_ENGINE ? { engineArgs: '-lab' } : {}), ...options };
 	// QA_VIEWPORT=<width>x<height>: the page at the size of a player's monitor (an ultrawide
 	// 3440x1440 for the benchmark, for example); 1280x720 by default.
 	const [viewportWidth, viewportHeight] = (process.env.QA_VIEWPORT ?? '1280x720').split('x').map(Number);
@@ -103,7 +115,12 @@ async function newPlayer(name, options = {}) {
 			});
 		});
 	}
-	page.on('console', (m) => player.console.push(`[${stamp()} s] ${m.type()} ${m.text()}`));
+	// The console also goes to its file as it comes: a case that hangs is looked into while it runs.
+	page.on('console', (m) => {
+		const line = `[${stamp()} s] ${m.type()} ${m.text()}`;
+		player.console.push(line);
+		appendFileSync(`${out}/${name}-console.log`, line + '\n');
+	});
 	page.on('pageerror', (e) => player.console.push(`[${stamp()} s] pageerror ${e.message}`));
 	if (options.folderAccess) {
 		// A browser that may keep mods: a folder in this browser's own storage (OPFS) for the one the player would
@@ -222,9 +239,11 @@ async function newPlayer(name, options = {}) {
 	await page.goto(`${options.base || base}/app/`);
 	await page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true }).waitFor({ timeout: 60000 });
 	await page.setInputFiles('input[type=file]', ZH);
-	await page.getByText('Create one', { exact: true }).waitFor({ timeout: 90000 });
+	// QA_START_WAIT=<seconds>: for an engine that starts slowly, as one with the checks of AddressSanitizer.
+	await page.getByText('Create one', { exact: true }).waitFor({ timeout: (Number(process.env.QA_START_WAIT) || 90) * 1000 });
 	await page.getByText('Create one', { exact: true }).click();
-	const login = name + Math.floor(Math.random() * 1e6);
+	// QA_LOGIN=stage: on the staging stand, whose lists leave out the players named so.
+	const login = (process.env.QA_LOGIN || name) + Math.floor(Math.random() * 1e6);
 	const password = 'pw' + Math.random().toString(36).slice(2) + 'Z9';
 	await page.locator('input.input').first().fill(login);
 	const secrets = page.locator('input[type=password]');
@@ -268,15 +287,103 @@ async function look(p) {
 	};
 }
 
+/** Where the workers of the page stand, for an engine that hangs: a second of the CPU profiler in each, which sees a
+ * thread that waits (Atomics.wait) too, where the debugger gets no answer; the threads of the engine are workers of its
+ * worker. For each the exceptions it threw since it started and its stacks, the most seen first, from the innermost
+ * function. */
+async function workerStacks(p) {
+	const cdp = await p.context.newCDPSession(p.page);
+	const all = [];
+	// A session of the protocol: raw(method, params) sends without an answer, messages come in by receive().
+	const session = (raw, label) => {
+		const answers = new Map();
+		const children = new Map();
+		let id = 0;
+		const self = {
+			label, thrown: [],
+			send: (method, params = {}) => new Promise((resolve) => {
+				const n = ++id;
+				answers.set(n, resolve);
+				setTimeout(() => resolve(null), 5000);
+				raw(JSON.stringify({ id: n, method, params }));
+			}),
+			receive: (text) => {
+				const m = JSON.parse(text);
+				if (m.id !== undefined)
+					answers.get(m.id)?.(m.result ?? null);
+				else
+					self.event(m.method, m.params);
+			},
+			event: (method, params) => {
+				if (method === 'Target.attachedToTarget') {
+					const { sessionId, targetInfo } = params;
+					const child = session((message) => void self.send('Target.sendMessageToTarget', { sessionId, message }),
+						`${label}${targetInfo.url.split('/').pop()} ${targetInfo.title}`.trim() + ' #' + (children.size + 1) + ' / ');
+					children.set(sessionId, child);
+					all.push(child);
+					void child.send('Runtime.enable');
+					void child.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
+				} else if (method === 'Target.receivedMessageFromTarget') {
+					children.get(params.sessionId)?.receive(params.message);
+				} else if (method === 'Runtime.exceptionThrown') {
+					const d = params.exceptionDetails;
+					self.thrown.push(`${d.text} ${d.exception?.description ?? d.exception?.value ?? ''}`.trim());
+				}
+			},
+		};
+		return self;
+	};
+	const root = session(() => null, '');
+	root.send = (method, params) => cdp.send(method, params).catch(() => null);
+	cdp.on('Target.attachedToTarget', (params) => root.event('Target.attachedToTarget', params));
+	cdp.on('Target.receivedMessageFromTarget', (params) => root.event('Target.receivedMessageFromTarget', params));
+	await root.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false });
+	await new Promise((resolve) => setTimeout(resolve, 3000));
+	const lines = await Promise.all(all.map(async (worker) => {
+		// QA_WORKER_EVAL: an expression to evaluate in each of them, as a look into the memory of an engine built for that.
+		const asked = process.env.QA_WORKER_EVAL ? await worker.send('Runtime.evaluate', { expression: process.env.QA_WORKER_EVAL, returnByValue: true }) : null;
+		const label = [worker.label, ...worker.thrown.map((t) => `\tthrew: ${t.replace(/\n\s*/g, ' < ')}`),
+			...(asked ? [`\tevaluated: ${JSON.stringify(asked.result?.value ?? asked.exceptionDetails?.exception?.description ?? asked)}`] : [])].join('\n');
+		await worker.send('Profiler.enable');
+		if (await worker.send('Profiler.start') === null)
+			return `${label}\n\tno answer`;
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		const profile = (await worker.send('Profiler.stop'))?.profile;
+		if (!profile)
+			return `${label}\n\tno profile`;
+		const nodes = new Map(profile.nodes.map((n) => [n.id, n]));
+		const parent = new Map(profile.nodes.flatMap((n) => (n.children ?? []).map((c) => [c, n.id])));
+		return [label, ...profile.nodes.filter((n) => n.hitCount > 0).sort((x, y) => y.hitCount - x.hitCount).slice(0, 8).map((n) => {
+			const names = [];
+			for (let at = n.id; at !== undefined; at = parent.get(at)) {
+				const f = nodes.get(at).callFrame;
+				names.push(f.functionName || `@${f.url.split('/').pop()}:${f.lineNumber}:${f.columnNumber}`);
+			}
+			return `\t${n.hitCount} ${names.join(' < ')}`;
+		})].join('\n');
+	}));
+	await cdp.detach().catch(() => null);
+	return lines.join('\n');
+}
+
+/** The log of the engine's page and where its workers stand, kept under a label. */
+async function engineState(p, label) {
+	const log = await engineFrame(p)?.evaluate(() => [...(document.getElementById('log')?.children ?? [])].map((l) => l.textContent).join('\n')).catch(() => '');
+	if (log)
+		writeFileSync(`${out}/${p.name}-${label}-page.log`, log);
+	writeFileSync(`${out}/${p.name}-${label}-workers.txt`, await workerStacks(p).catch((e) => String(e)));
+}
+
 /** The log of the authoritative client in the engine (AuthorityLog of /tmp/match.cfg, which the engine page writes
  * for each match), kept under a label: the page console does not carry it. */
 async function clientLog(p, label) {
-	const text = await engineFrame(p)?.evaluate(async () => {
+	// An engine that hangs answers nothing: the log goes without then.
+	const text = await Promise.race([p.page.waitForTimeout(10000).then(() => null), engineFrame(p)?.evaluate(async () => {
 		if (typeof window.commanders?.readEngineFile !== 'function')
 			return null;
 		const data = await window.commanders.readEngineFile('/tmp/match.cfg.log');
 		return data ? new TextDecoder().decode(data) : null;
-	}).catch(() => null);
+	}).catch(() => null)]);
 	if (text)
 		writeFileSync(`${out}/${p.name}-${label}-client.cfg.log`, text);
 	return text;
@@ -309,6 +416,23 @@ async function shot(p, label, always = false) {
 	if (!always && process.env.QA_SHOTS !== 'all' && record.findings.length === 0)
 		return;
 	await p.page.screenshot({ path: `${out}/${p.name}-${label}.png` }).catch(() => {});
+	// A canvas of WebGPU is empty in the picture of the page: the engine gives its own.
+	if (!OWN_ENGINE && !OWN_RENDERER)
+		return;
+	const picture = await engineFrame(p)?.evaluate(async () => {
+		if (!window.commanders?.match?.shown)
+			return null;
+		const blob = await Promise.race([window.commanders.snapshot(), new Promise((done) => setTimeout(() => done(null), 5000))]);
+		if (!blob)
+			return null;
+		const bytes = new Uint8Array(await blob.arrayBuffer());
+		let text = '';
+		for (let i = 0; i < bytes.length; i += 0x8000)
+			text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		return btoa(text);
+	}).catch(() => null);
+	if (picture)
+		writeFileSync(`${out}/${p.name}-${label}-engine.png`, Buffer.from(picture, 'base64'));
 }
 
 /** The keys of the server.cfg of the player's match, which the lobby wrote with its timers (rejoinWindowSeconds,
@@ -393,12 +517,74 @@ async function createRoom(p, bots, army = 'China', map = MAP, game = process.env
 		await form.screenshot({ path: `${out}/${p.name}-room-form.png` }).catch(() => {});
 	await form.locator('button.primary').click();
 	await page.getByRole('button', { name: '+ Bot' }).first().waitFor({ timeout: 30000 });
+	await gameOfRoom(p);
 	await pickArmy(page, army);
 	for (let i = 0; i < bots; i++) {
 		await page.getByRole('button', { name: '+ Bot' }).first().click();
 		await page.waitForTimeout(600);
 	}
 	step(`${p.name} made a room on ${map} with ${bots} bots`);
+}
+
+/** The page got the game of the room, a mod: its files (DOWNLOADING ...), then its engine. */
+async function gameOfRoom(p) {
+	if (!OWN_ENGINE && !OWN_RENDERER)
+		return;
+	await p.page.waitForTimeout(500);
+	const t0 = Date.now();
+	if (await poll(p, async () => !/DOWNLOADING|LOADING THE GAME OF THE ROOM|Cannot play/i.test(await p.page.evaluate(() => document.body.innerText)), 420) === null)
+		throw new Error(`the room of ${p.name} did not get its game within 420 s: ${(await look(p)).notice}`);
+	if (Date.now() - t0 > 1500)
+		step(`${p.name} has the game of the room`, { seconds: (Date.now() - t0) / 1000 });
+}
+
+/** The windows of the game that a player sees, with their places. */
+const gameWindows = async (p) => (await engineFrame(p)?.evaluate(() => window.commandersLab?.('uitree')).catch(() => null))?.windows ?? [];
+
+/** Presses a button of the game with the mouse, once it is there and on: whether it was. */
+async function pressGame(p, name, seconds = 10) {
+	const find = async () => (await gameWindows(p)).find((w) => name.test(w.n ?? '') && w.e);
+	if (await poll(p, async () => await find() !== undefined, seconds) === null)
+		return false;
+	const { r } = await find();
+	const canvas = await p.page.frameLocator('iframe.engine').locator('canvas').first().boundingBox();
+	await p.page.mouse.move(canvas.x + r[0] + r[2] / 2, canvas.y + r[1] + r[3] / 2, { steps: 3 });
+	await p.page.waitForTimeout(100);
+	await p.page.mouse.down();
+	await p.page.waitForTimeout(60);
+	await p.page.mouse.up();
+	return true;
+}
+
+/** The menu of the match, by Esc: whether it is there. The buttons of the lobby's by their text, those of the game by name. */
+const MENU_BUTTONS = { 'Save game': /^QuitMenu\.wnd:ButtonSaveLoad$/, 'Save and exit': /^QuitMenu\.wnd:ButtonRestart$/, SURRENDER: /^Quit\w+\.wnd:ButtonExit$/ };
+async function menuButton(p, text) {
+	const page = p.page;
+	const there = async () => OWN_ENGINE ? (await gameWindows(p)).some((w) => MENU_BUTTONS[text].test(w.n ?? '') && w.e)
+		: page.getByRole('button', { name: text, exact: true }).first().isVisible().catch(() => false);
+	if (!(await there())) {
+		await page.mouse.click(640, 300);
+		await page.keyboard.press('Escape');
+	}
+	return await poll(p, there, 10) !== null;
+}
+const pressMenu = async (p, text) => OWN_ENGINE ? pressGame(p, MENU_BUTTONS[text]) : p.page.getByRole('button', { name: text, exact: true }).first().click();
+/** Whether the button of the save says that the game is saved. */
+const saysSaved = async (p) => OWN_ENGINE
+	? ((await engineFrame(p)?.evaluate(() => window.commandersLab('lab texts')).catch(() => null))?.texts ?? []).some((t) => /^GAME SAVED$/i.test(t[3]))
+	: p.page.getByRole('button', { name: 'Game saved', exact: true }).isVisible().catch(() => false);
+/** Asks for a pause: the menu of the match, or the /pause of the game's own chat. */
+async function askPause(p) {
+	if (!OWN_ENGINE) {
+		await menuButton(p, 'Request pause');
+		await pressMenu(p, 'Request pause');
+		return;
+	}
+	await p.page.mouse.click(640, 300);
+	await p.page.keyboard.press('Enter');
+	await p.page.waitForTimeout(500);
+	await p.page.keyboard.type('/pause', { delay: 40 });
+	await p.page.keyboard.press('Enter');
 }
 
 /** The room of the player in Contra X with a bot, as coord-watch-contra.mjs makes it: a browser of newPlayer with
@@ -439,8 +625,13 @@ async function joinRoom(p, roomName, ready = true) {
 		await page.getByRole('button', { name: 'PLAY', exact: true }).click();
 	await page.locator('.list-row', { hasText: roomName }).first().waitFor({ timeout: 30000 });
 	await page.locator('.list-row', { hasText: roomName }).first().click();
-	await page.getByRole('button', { name: 'JOIN THE ROOM', exact: true }).click();
-	await page.getByRole('button', { name: 'READY', exact: true }).or(page.getByText('Cannot play', { exact: true })).first().waitFor({ timeout: 30000 });
+	// A guest without the game of the room gets it with the same press: DOWNLOAD 265 MB AND JOIN.
+	const joins = page.getByRole('button', { name: /^(JOIN THE ROOM|DOWNLOAD .* AND JOIN)$/ });
+	await joins.waitFor({ timeout: 30000 });
+	const loads = /DOWNLOAD/.test(await joins.innerText());
+	await joins.click();
+	await page.getByRole('button', { name: 'READY', exact: true }).or(page.getByText('Cannot play', { exact: true })).first().waitFor({ timeout: loads ? 300000 : 30000 });
+	await gameOfRoom(p);
 	step(`${p.name} joined "${roomName}"`);
 	if (ready)
 		await setReady(p);
@@ -546,6 +737,9 @@ async function waitForFreePorts(p) {
 /** START, then the match shows: the seconds it took. */
 async function startAndShow(p) {
 	await waitForFreePorts(p);
+	// The engine of its own comes up in the room, and the lobby answers START before that with "the game is not up in this tab".
+	if ((OWN_ENGINE || OWN_RENDERER) && await poll(p, async () => await engineFrame(p)?.evaluate(() => window.commanders?.state).catch(() => null) === 'ready', 120) === null)
+		throw new Error(`${p.name}: the engine of the room was not ready within 120 s: ${JSON.stringify(await look(p))}`);
 	let t0 = Date.now();
 	const held = boundPorts();
 	const start = p.page.getByRole('button', { name: 'START THE MATCH', exact: true });
@@ -583,6 +777,14 @@ async function startAndShow(p) {
 /** Esc, SURRENDER, and the confirmation, as the player does it. */
 async function surrender(p) {
 	const page = p.page;
+	if (OWN_ENGINE) {
+		if (!(await menuButton(p, 'SURRENDER')))
+			throw new Error(`${p.name}: Esc in the match opened no menu: ${JSON.stringify(await look(p))}`);
+		await pressMenu(p, 'SURRENDER');
+		await pressGame(p, /ButtonYes$/);
+		step(`${p.name} left the match by the game's menu`);
+		return leaveScore(p);
+	}
 	await page.mouse.click(640, 300);
 	await page.keyboard.press('Escape');
 	// A player whose Esc opens nothing presses it again: each try is kept, with what the page and the engine had.
@@ -603,6 +805,21 @@ async function surrender(p) {
 	return t0;
 }
 
+/** The score screen of the game, which stays until the player closes it: the moment of its EXIT, or now when none came. */
+async function leaveScore(p) {
+	const t0 = Date.now();
+	if (await poll(p, async () => (await gameWindows(p)).some((w) => /^ScoreScreen\.wnd:ButtonOk$/.test(w.n ?? '') && w.e), 20) === null) {
+		finding(`${p.name}: no score screen within 20 s of the end: ${JSON.stringify(await look(p))}`);
+		return t0;
+	}
+	step(`${p.name} sees the score screen`, { seconds: (Date.now() - t0) / 1000 });
+	await p.page.waitForTimeout(2000);
+	await shot(p, `score${(p.ends || 0) + 1}`);
+	await pressGame(p, /^ScoreScreen\.wnd:ButtonOk$/);
+	p.scoreLeft = Date.now();
+	return p.scoreLeft;
+}
+
 /** From a moment, when the engine leaves the match, when Results is in the page, and when the player sees it; when the
  * results page that waits for the ending showed (a screenshot of it), and when the lobby showed between the end and
  * Results (lobbyBetween, seen twice in a row: a player got the lobby for seconds after SURRENDER). */
@@ -610,7 +827,14 @@ async function watchEnd(p, t0, limitSeconds) {
 	const times = { engineLeft: null, resultsWait: null, lobbyBetween: null, resultsInPage: null, resultsVisible: null };
 	let last = null;
 	let between = 0;
+	// The screen that the player has just closed still stands for a moment.
+	let scored = Date.now() - (p.scoreLeft ?? 0) < 5000;
 	while ((Date.now() - t0) / 1000 < limitSeconds) {
+		if (OWN_ENGINE && !scored && (await gameWindows(p)).some((w) => /^ScoreScreen\.wnd:ButtonOk$/.test(w.n ?? '') && w.e)) {
+			scored = true;
+			times.scoreShown = (Date.now() - t0) / 1000;
+			await leaveScore(p);
+		}
 		const now = await look(p);
 		const at = (Date.now() - t0) / 1000;
 		if (times.engineLeft === null && now.engine && now.engine.state !== 'match')
@@ -720,8 +944,8 @@ function lobbyExit(said) {
 
 /** After an outage of the lobby's side in a match (its lobby restarted, its node gone): what the player goes through
  * for up to 3 minutes, his way out, then a new match in the same tab. */
-async function afterOutage(p, t0, what) {
-	const end = await follow(p, t0, 180, 20);
+async function afterOutage(p, t0, what, limitSeconds = 180) {
+	const end = await follow(p, t0, limitSeconds, 20);
 	step(`after ${what}`, { ...end.times, seen: end.seen, notices: end.notices, last: end.last });
 	if (end.notices.length)
 		finding(`after ${what} the page showed the notice "${end.notices.join('" and "')}"`);
@@ -1512,14 +1736,27 @@ const cases = {
 		const light = lines.filter((l) => /Device reset: the back buffer only/.test(l)).length;
 		const resolutions = lines.filter((l) => /^The resolution is \d+x\d+/.test(l)).slice(-3);
 		const draws = lines.filter((l) => /^Frames: [0-9.]+ per second, .*each frame \d+ draws/.test(l)).slice(-2);
+		// The two changes of this case: one before them is the size at the start of the match, whose picture has the load of
+		// the map in it.
+		const longest = lines.map((l) => Number((l.match(/^The longest picture after the resolution took (\d+) ms/) ?? [])[1])).filter((v) => v >= 0).slice(-sizes.length);
 		const state = await engineFrame(p)?.evaluate(() => window.commanders?.state).catch(() => null);
-		step('the match resized', { light, resolutions, draws, state });
-		if (light < 1)
+		step('the match resized', { light, resolutions, draws, longest, state });
+		if (OWN_ENGINE) {
+			const size = await engineFrame(p)?.evaluate(() => [innerWidth, innerHeight].join('x')).catch(() => null);
+			if (!resolutions.at(-1)?.startsWith(`The resolution is ${size}`) || resolutions.length < 3)
+				finding(`the resolution did not follow the page to ${size}: ${resolutions.join(' | ')}`);
+			if (longest.length < 2 || Math.max(...longest) > 1500)
+				finding(`the picture stood after a change of the size for ${longest.join(', ')} ms`);
+		} else if (OWN_RENDERER) {
+			const size = await engineFrame(p)?.evaluate(() => [innerWidth, innerHeight].join('x')).catch(() => null);
+			if (!resolutions.at(-1)?.startsWith(`The resolution is ${size}`) || resolutions.length < 3)
+				finding(`the resolution did not follow the page to ${size}: ${resolutions.join(' | ')}`);
+		} else if (light < 1)
 			finding(`the resolution did not change in the match with the light reset: ${resolutions.join(' | ')}`);
 		if (state !== 'match')
 			finding(`the engine is ${state} after the resizes, not in the match`);
 		const lastDraws = Number((draws.at(-1)?.match(/each frame (\d+) draws/) ?? [0, 0])[1]);
-		if (!(lastDraws > 100))
+		if (!OWN_ENGINE && !(lastDraws > 100))
 			finding(`after the resizes the world draws ${lastDraws} a frame`);
 		await finish([p]);
 	},
@@ -1626,28 +1863,24 @@ const cases = {
 		await startAndShow(p);
 		p.matchIds = [p.matchId];
 		await page.waitForTimeout(IDLE);
-		await page.mouse.click(640, 300);
-		await page.keyboard.press('Escape');
-		const save = page.getByRole('button', { name: 'Save game', exact: true });
-		if (!(await save.waitFor({ timeout: 10000 }).then(() => true).catch(() => false))) {
+		if (!(await menuButton(p, 'Save game'))) {
 			finding(`no Save game in the menu of the match: ${JSON.stringify(await look(p))}`);
 			await finish([p]);
 			return;
 		}
 		const t0 = Date.now();
-		await save.click();
-		const saved = await page.getByRole('button', { name: 'Game saved', exact: true }).waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+		await pressMenu(p, 'Save game');
+		const saved = await poll(p, () => saysSaved(p), 20) !== null;
 		const savedLine = serverLines(p, /saved the game of logic frame \d+ as save-/).pop() ?? null;
 		await shot(p, 'saved');
 		step('Save game in the menu', { saved, seconds: (Date.now() - t0) / 1000, log: savedLine });
 		if (!saved)
 			finding(`the button did not say "Game saved" within 20 s; the server log: ${savedLine ?? 'no save'}`);
 		const frame = Number((savedLine?.match(/logic frame (\d+)/) ?? [0, 0])[1]);
-		const exit = page.getByRole('button', { name: 'Save and exit', exact: true });
-		if (!(await exit.isVisible().catch(() => false)))
-			await page.keyboard.press('Escape');
+		if (!(await menuButton(p, 'Save and exit')))
+			finding(`no Save and exit in the menu of the match: ${JSON.stringify(await look(p))}`);
 		const tExit = Date.now();
-		await exit.click();
+		await pressMenu(p, 'Save and exit');
 		await watchEnd(p, tExit, 60);
 		await backToLobby(p);
 		const onPlay = await page.locator('.games:not(.saves) .list-row', { hasText: 'Saved game' }).count();
@@ -1727,7 +1960,13 @@ const cases = {
 			if (await here.count()) {
 				step('the match still runs for the lobby: CONTINUE HERE');
 				await here.click();
-				await saves.or(results).first().waitFor({ timeout: 60000 });
+				// The page that he takes over has no folder yet.
+				const folder = page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true });
+				await saves.or(results).or(folder).first().waitFor({ timeout: 60000 });
+				if (await folder.count()) {
+					await page.setInputFiles('input[type=file]', ZH);
+					await saves.or(results).first().waitFor({ timeout: 60000 });
+				}
 				await page.waitForTimeout(2000);
 			}
 			if (await results.count()) {
@@ -1743,7 +1982,7 @@ const cases = {
 		await page.waitForTimeout(66000);
 		await page.goto('about:blank');
 		step('the tab is gone');
-		const saved = await until(p, 'the match without its player ends as saved', async () => serverLines(p, /the match ends as saved in save-\d+/).length > 0, 60);
+		const saved = await until(p, 'the match without its player ends as saved', async () => serverLines(p, /the match ends as saved in save-\d+/).length > 0, 40 + timer(p, 'rejoinWindowSeconds'));
 		step('the match of the gone player', { seconds: saved, log: serverLines(p, /ends as saved|leaves the match|did not come back/) });
 		await comeBack();
 		const row = await openSaves(page);
@@ -1758,9 +1997,11 @@ const cases = {
 		await startAndShow(p);
 		p.matchIds.push(p.matchId);
 		await page.waitForTimeout(IDLE);
-		await page.mouse.click(640, 300);
-		await page.keyboard.press('Escape');
-		await page.getByRole('button', { name: 'Request pause', exact: true }).click();
+		// The menu of the game holds the match by itself.
+		if (OWN_ENGINE)
+			await menuButton(p, 'Save game');
+		else
+			await askPause(p);
 		await page.waitForTimeout(2000);
 		await shot(p, 'paused');
 		await comeBack(true);
@@ -1798,16 +2039,13 @@ const cases = {
 		await startAndShow(p);
 		p.matchIds = [p.matchId];
 		await page.waitForTimeout(IDLE);
-		await page.mouse.click(640, 300);
-		await page.keyboard.press('Escape');
-		const button = page.getByRole('button', { name: 'Save and exit', exact: true });
-		if (!(await button.waitFor({ timeout: 10000 }).then(() => true).catch(() => false))) {
+		if (!(await menuButton(p, 'Save and exit'))) {
 			finding(`no Save and exit in the menu of the match: ${JSON.stringify(await look(p))}`);
 			await finish([p]);
 			return;
 		}
 		const t0 = Date.now();
-		await button.click();
+		await pressMenu(p, 'Save and exit');
 		const { times } = await watchEnd(p, t0, 60);
 		const endLine = serverLines(p, /the match ends as saved in save-\d+/).pop() ?? null;
 		const title = await page.getByText('SAVED', { exact: true }).first().isVisible().catch(() => false);
@@ -2136,9 +2374,12 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		const t0 = await surrender(guest);
 		const g = await watchEnd(guest, t0, 60);
 		const h = await watchEnd(host, t0, 180);
-		if (g.times.resultsVisible === null || g.times.resultsVisible > 3)
+		// The server ends the match 10 s after its result, which a stand at four times the real time makes 2.5 s; the cases of
+		// a mod play in real time.
+		const ending = OWN_ENGINE || OWN_RENDERER ? 10 : 0;
+		if (g.times.resultsVisible === null || g.times.resultsVisible > 3 + ending)
 			finding(`the guest who surrendered saw Results after ${g.times.resultsVisible} s`);
-		if (h.times.resultsVisible === null || h.times.resultsVisible > 10)
+		if (h.times.resultsVisible === null || h.times.resultsVisible > 10 + ending)
 			finding(`the host left alone saw Results after ${h.times.resultsVisible} s: ${JSON.stringify(h.last)}`);
 		await backToLobby(guest);
 		await backToLobby(host);
@@ -2214,9 +2455,7 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		await startAndShow(host);
 		await guest.page.waitForFunction(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true, null, { timeout: 60000 });
 		await host.page.waitForTimeout(IDLE);
-		await host.page.mouse.click(640, 300);
-		await host.page.keyboard.press('Escape');
-		await host.page.getByRole('button', { name: 'Request pause', exact: true }).click();
+		await askPause(host);
 		const asked = Date.now();
 		step('the host asks for a pause');
 		// The asker sees "You asked for a pause", the other "<name> asks for a pause" with AGREE, floating over the game
@@ -2452,14 +2691,16 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		record.benchmarkSeconds = (Date.now() - t0) / 1000;
 		await finish([p]);
 	},
-	// The BENCHMARK of the settings as the player runs it (Lobby bench/local): the recording of the Community
-	// Patch for the engine's protocol (bench-gfx-p<protocol>-v2 of the kit's site/benchmark), played in the browser with
-	// no game server. Only a game with a recording of its own has a benchmark: the Community Patch alone, so there is no
-	// choice of the game. The card "Community Patch, Destruction Station: bench-gfx-p<protocol>-v2: …" with its FPS and no
-	// times of a server, its report to the lobby, the engine ready again and RUN enabled again. QA_BENCH_AGAIN=1 runs it a
-	// second time in the same page.
+	// The BENCHMARK of the settings as the player runs it (Lobby bench/local): the recording of the game's data for
+	// the engine's protocol (<name>-p<protocol>-v2 of the kit's site/benchmark), played in the browser with no game server.
+	// The choice offers every game with a recording, as the lobby names them (GameInfo.benchmark of /api/games); a mod of
+	// the lobby without one is a finding. The card "<game>, <map>: <recording>: …" with its FPS and no times of a server,
+	// its report to the lobby, the engine ready again and RUN enabled again. The Community Patch, or QA_BENCH_GAMES: the
+	// names of the games, separated by ';', each a run in the same page. QA_BENCH_AGAIN=1 runs the last a second time.
 	async 'bench-local'() {
-		const p = await newPlayer('qa');
+		// A mod is kept by the browser as a player's is, and its engine gets no arguments of the tests.
+		// QA_ENGINE_ARGS: arguments for the engine, as "--modern 0", which draws the way of Direct3D 8, for a comparison.
+		const p = await newPlayer('qa', { folderAccess: !!process.env.QA_BENCH_GAMES, engineArgs: process.env.QA_ENGINE_ARGS || undefined });
 		const page = p.page;
 		// The reports the page sends to the lobby (the engine page's /api/reports), with when they went.
 		const reports = [];
@@ -2471,12 +2712,34 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		await page.getByText('BENCHMARK', { exact: true }).first().click();
 		const run = page.getByRole('button', { name: 'RUN THE BENCHMARK', exact: true });
 		await run.waitFor({ timeout: 15000 });
-		if (await page.getByRole('button', { name: /^Game: / }).first().isVisible().catch(() => false))
-			finding('BENCHMARK offers a choice of the game: only the Community Patch has a recording');
+		const lobbyGames = await page.evaluate(() => fetch('/api/games').then((r) => r.json()));
+		const without = lobbyGames.filter((g) => g.status !== 'soon' && !g.benchmark).map((g) => g.name);
+		if (without.length)
+			finding(`games of the lobby without a benchmark: ${without.join(', ')}`);
+		const picker = page.getByRole('button', { name: /^Game: / }).first();
 		const protocol = await engineFrame(p)?.evaluate(() => window.commanders?.protocolVersion ?? null).catch(() => null) ?? null;
-		const name = protocol ? `bench-gfx-p${protocol}-v2` : null;
-		step('the benchmark of the settings', { protocol, recording: name });
+		step('the benchmark of the settings', { protocol, games: Object.fromEntries(lobbyGames.filter((g) => g.benchmark).map((g) => [g.name, `${g.benchmark.name}, ${g.benchmark.map}`])) });
 		record.benchLocal = {};
+		let game = 'Community Patch';
+		let expected = `${game}, `;
+		// The game in the choice of the page, and what its result must begin with.
+		const pickBench = async (wanted) => {
+			game = wanted;
+			const recording = lobbyGames.find((g) => g.name === wanted)?.benchmark;
+			expected = `${wanted}, ${recording?.map}: ${recording?.name}-p${protocol ?? ''}`;
+			if (await picker.getAttribute('aria-label') === `Game: ${wanted}`)
+				return true;
+			await picker.click();
+			const option = page.getByRole('option').filter({ has: page.getByText(wanted, { exact: true }) }).first();
+			const there = await option.waitFor({ timeout: 5000 }).then(() => true, () => false);
+			if (!there) {
+				finding(`BENCHMARK does not offer ${wanted}`);
+				await page.keyboard.press('Escape');
+				return false;
+			}
+			await option.click();
+			return true;
+		};
 		// One run: RUN THE BENCHMARK, the strip over the game, the result card, its report, the engine ready again.
 		const runOnce = async (tag, seconds) => {
 			const card = page.locator('.card', { has: page.getByText(/^\d+(\.\d+)? FPS$/) }).first();
@@ -2506,11 +2769,18 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 				return false;
 			};
 			let took = null;
-			while (took === null && (Date.now() - t0) / 1000 < seconds) {
-				took = await poll(p, done, 30);
+			// The strip counts the seconds: the same text three times, 90 s, is a benchmark that hangs, looked into at once.
+			let last = '';
+			let same = 0;
+			// QA_BENCH_SHOTS=<seconds>: a picture each so many seconds, to compare two runs by the clock of the strip.
+			const every = Number(process.env.QA_BENCH_SHOTS) || 30;
+			while (took === null && same < 90 / every && (Date.now() - t0) / 1000 < seconds) {
+				took = await poll(p, done, every);
 				if (took === null) {
 					const waited = Math.round((Date.now() - t0) / 1000);
 					const text = await page.locator('.bench-strip').first().innerText({ timeout: 1000 }).catch(() => '');
+					same = text && text === last ? same + 1 : 0;
+					last = text;
 					step(`${tag} at ${waited} s`, { strip: text.replace(/\s+/g, ' ').trim(), seen: await look(p) });
 					await shot(p, `bench-${tag}-${waited}`);
 				}
@@ -2523,10 +2793,12 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 				if (await failedNow().catch(() => false))
 					finding(`the benchmark (${tag}) did not run: "${await failedText()}"`);
 				else if (took === null)
-					finding(`the result of the benchmark (${tag}) did not come within ${seconds} s (${notes})`);
+					finding(same < 90 / every ? `the result of the benchmark (${tag}) did not come within ${seconds} s (${notes})`
+						: `the benchmark (${tag}) hangs: "${last.replace(/\s+/g, ' ').trim()}" for 90 s`);
 				else
 					finding(`the benchmark (${tag}) ended after ${total} s with no result and no reason (${notes})`);
 				step(`no result (${tag})`, { seconds: total, notes, seen: await look(p) });
+				await engineState(p, `bench-${tag}`);
 				await shot(p, `bench-${tag}`);
 				return null;
 			}
@@ -2535,8 +2807,8 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 			step(`the result (${tag})`, { seconds: total, fps, strip, cardText });
 			if (!(fps > 0))
 				finding(`the result of the benchmark (${tag}) has no frame rate: "${cardText}"`);
-			if (!cardText.includes(`Community Patch, Destruction Station: ${name ?? 'bench-gfx-p'}`))
-				finding(`the result of the benchmark (${tag}) does not name the Community Patch, Destruction Station and the recording ${name}: "${cardText}"`);
+			if (!cardText.includes(expected))
+				finding(`the result of the benchmark (${tag}) does not name "${expected}": "${cardText}"`);
 			if (/server [\d.]+ ms/.test(cardText))
 				finding(`the result of the benchmark (${tag}) has times of a game server: "${cardText}"`);
 			if (!strip)
@@ -2570,10 +2842,14 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 			record.benchLocal[tag] = { seconds: total, fps, report: status, cardText };
 			return record.benchLocal[tag];
 		};
-		await runOnce('cp', 330);
+		// QA_BENCH_WAIT=<seconds>: for a run that hangs, looked into with a shorter wait.
+		const wait = Number(process.env.QA_BENCH_WAIT) || 330;
+		for (const wanted of (process.env.QA_BENCH_GAMES || 'Community Patch').split(';').map((g) => g.trim()).filter(Boolean))
+			if (await pickBench(wanted))
+				await runOnce(wanted === 'Community Patch' ? 'cp' : wanted.toLowerCase().replace(/[^a-z0-9]+/g, '-'), wait);
 		// QA_BENCH_AGAIN=1: a second run in the same page, as an iPad hung on its second.
 		if (process.env.QA_BENCH_AGAIN === '1')
-			await runOnce('cp2', 330);
+			await runOnce('again', wait);
 		await finish([p]);
 	},
 	// The client in the BENCHMARK of the settings, measured quickly (only by name: which
@@ -2992,7 +3268,8 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		const t0 = Date.now();
 		const said = execFileSync('distrobox-host-exec', ['bash', process.env.QA_NODE_AWAY, process.env.QA_NODE_PID, data]).toString().trim();
 		step('the node went away', { said });
-		await afterOutage(p, t0, 'the node went away');
+		// The lobby waits for the node for 180 s (NodeGraceSeconds), then ends the match.
+		await afterOutage(p, t0, 'the node went away', 210);
 	},
 	// Seen in real play: one who is out of a match the others play on watches it (WATCH; it said "You play in this
 	// match"), and gets the end as a spectator, not a second result of his own. Two people and a bot: the host surrenders,
@@ -3249,9 +3526,14 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 			}
 			const t0 = Date.now();
 			await button.click();
+			// A game that the watcher lacks downloads first, after his word.
+			const get = page.getByRole('button', { name: 'DOWNLOAD AND WATCH', exact: true });
+			const gets = (OWN_ENGINE || OWN_RENDERER) && await get.waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+			if (gets)
+				await get.click();
 			let spectatorScreen = false;
 			let shown = null;
-			while ((Date.now() - t0) / 1000 < 120) {
+			while ((Date.now() - t0) / 1000 < (gets ? 420 : 120)) {
 				if (!spectatorScreen && await visible(watcher, 'YOU ARE A SPECTATOR'))
 					spectatorScreen = true;
 				if (await page.evaluate(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true
@@ -3269,6 +3551,19 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 			return shown;
 		};
 		const stop = async () => {
+			if (OWN_ENGINE) {
+				if (!(await menuButton(watcher, 'SURRENDER'))) {
+					finding('watcher: Esc shows no menu of the game');
+					return null;
+				}
+				const t0 = Date.now();
+				await pressMenu(watcher, 'SURRENDER');
+				await pressGame(watcher, /ButtonYes$/);
+				const away = await until(watcher, 'the lobby after the menu of the game', () => page.evaluate(() =>
+					!document.querySelector('iframe.engine')?.className.includes('engine-match')), 30);
+				step('watcher stopped watching', { seconds: away, sinceClick: (Date.now() - t0) / 1000, seen: await look(watcher) });
+				return away;
+			}
 			await page.mouse.click(640, 300);
 			await page.keyboard.press('Escape');
 			const button = page.getByRole('button', { name: 'STOP WATCHING', exact: true });
@@ -4113,7 +4408,8 @@ print(db.execute('select count(*) from Bans where UserId = ?', (owner,)).fetchon
 		await p.page.mouse.click(at.x, at.y);
 		await poll(p, async () => {
 			lines = await readTrace();
-			return lines.some((l) => frameOf(l) >= from && / CMD /.test(l));
+			// Not any order: the one that selected the cannon can be of the same frame as the last line read before the click.
+			return lines.some((l) => frameOf(l) >= from && / CMD /.test(l) && new RegExp(` o=${tower}\\b`).test(l));
 		}, 10);
 		const sent = lines.filter((l) => frameOf(l) >= from && / CMD /.test(l)).map((l) => l.slice(0, 160));
 		step('the cannon sent at the highrise', { tower, cannon, hacker, at, sent });
@@ -5254,6 +5550,7 @@ try {
 		step(`${p.name} when the case broke`, await look(p).catch(() => null));
 		await shot(p, 'broke');
 		await clientLog(p, 'broke');
+		await engineState(p, 'broke');
 		writeFileSync(`${out}/${p.name}-console.log`, p.console.join('\n') + '\n');
 		writeFileSync(`${out}/${p.name}-page-events.json`, JSON.stringify(await pageEvents(p)) + '\n');
 		record[`${p.name}MatchIds`] = p.matchIds || (p.matchId ? [p.matchId] : []);

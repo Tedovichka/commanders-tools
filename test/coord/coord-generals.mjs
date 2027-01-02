@@ -49,8 +49,17 @@ if (profile.startsWith('cdp:')) {
 } else {
   context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, viewport: { width: 1600, height: 900 },
-    args: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    // GPU=webgpu: the engine on WebGPU, as most players have it; WebGL 2 without it.
+    args: process.env.GPU === 'webgpu' || game.enginePath && process.env.QA_GPU !== 'webgl'
+      ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--autoplay-policy=no-user-gesture-required', '--mute-audio']
+      : ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
+  // ENGINE_PARAMS: more parameters for the engine's page (the switches of its main.js), before it reads them.
+  if (process.env.ENGINE_PARAMS)
+    await context.addInitScript((more) => {
+      if (location.pathname.startsWith('/engine') && !location.search.includes(more))
+        history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + more + location.hash);
+    }, process.env.ENGINE_PARAMS);
 }
 // Where the browser has the picker of its own, the stand-in replaces it; where it has none, there is none.
 await context.addInitScript((kind) => {
@@ -70,9 +79,11 @@ await context.addInitScript((kind) => {
 await context.route(/\/engine\/[^/]+\/engine-worker\.js(\?.*)?$/, async (route) => {
   const response = await route.fetch();
   const keep = `{ const keep = (p) => p.then((r) => { for (const v of Object.values((r.instance || r).exports)) if (v instanceof WebAssembly.Memory) self.__wasmMemory = v; return r; });
+  // An engine with threads gets its memory with its imports.
+  const given = (imports) => { for (const module of Object.values(imports || {})) for (const v of Object.values(module || {})) if (v instanceof WebAssembly.Memory) self.__wasmMemory = v; };
   const i = WebAssembly.instantiate, s = WebAssembly.instantiateStreaming;
-  WebAssembly.instantiate = function (...a) { return keep(i.apply(this, a)); };
-  if (s) WebAssembly.instantiateStreaming = function (...a) { return keep(s.apply(this, a)); }; }
+  WebAssembly.instantiate = function (...a) { given(a[1]); return keep(i.apply(this, a)); };
+  if (s) WebAssembly.instantiateStreaming = function (...a) { given(a[1]); return keep(s.apply(this, a)); }; }
 `;
   await route.fulfill({ response, body: keep + await response.text() });
 });
@@ -158,7 +169,7 @@ async function snapshot(name) {
 }
 
 // Through the tunnel the first load of the site can take more than the default 30 s.
-await page.goto(`${base}/app/`, { timeout: 120000, waitUntil: 'domcontentloaded' });
+await page.goto(`${base}/app/${process.env.GPU ? `?gpu=${process.env.GPU}` : ''}`, { timeout: 120000, waitUntil: 'domcontentloaded' });
 const folderButton = page.getByRole('button', { name: 'CHOOSE THE FOLDER', exact: true });
 const create = page.getByText('Create one', { exact: true });
 const play = page.getByRole('button', { name: 'PLAY', exact: true });
@@ -190,8 +201,18 @@ if (await mainMenu.isVisible().catch(() => false))
   await mainMenu.click();
 await play.waitFor({ timeout: 60000 });
 step(`in the lobby, engine ${await checksum()}`);
-// The copy of the game in this browser is not kept in this test: the folder each visit.
-await page.getByRole('button', { name: 'NOT NOW', exact: true }).click().catch(() => {});
+// The copy of the game in this browser is not kept in this test: the folder each visit. KEEP=1 keeps it and loads the
+// lobby again, so that the engine starts from the copy, which has no music, as with most players after their first visit.
+if (process.env.KEEP) {
+  await page.getByRole('button', { name: 'KEEP IT', exact: true }).click();
+  await page.waitForFunction(() => /The game is kept in this browser|could not be kept/.test(document.body.innerText), null, { timeout: 240000 });
+  if (/could not be kept/.test(await page.evaluate(() => document.body.innerText)))
+    console.log(`FAIL ${visit}: the browser does not keep the game`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await play.waitFor({ timeout: 120000 });
+  step(`the game kept in the browser, in the lobby again, engine ${await checksum()}`);
+} else
+  await page.getByRole('button', { name: 'NOT NOW', exact: true }).click().catch(() => {});
 
 step('File System Access of the browser itself: ' + await page.evaluate(() => window.__nativePicker) + ', navigator.brave: ' + await page.evaluate(() => !!navigator.brave));
 // The camera as in the original (100%, not the lobby's 300%): the units big enough to see.
@@ -200,10 +221,14 @@ await page.waitForTimeout(1500);
 await page.getByText('WINDOW AND CAMERA', { exact: true }).first().click();
 await page.waitForTimeout(1500);
 const cameraSelect = page.locator('select').filter({ has: page.locator('option', { hasText: 'As in the original' }) }).first();
-if (await cameraSelect.count()) await cameraSelect.selectOption('100');
-else await page.getByText('As in the original').first().click();
-await page.waitForTimeout(2000);
-step('camera: as in the original');
+// A mod with an engine of its own plays with the height that a new player has: its camera is not the one of our engine.
+if (game.enginePath) step('camera: the default of the lobby');
+else {
+  if (await cameraSelect.count()) await cameraSelect.selectOption('100');
+  else await page.getByText('As in the original').first().click();
+  await page.waitForTimeout(2000);
+  step('camera: as in the original');
+}
 // The card of the mod.
 await page.getByRole('button', { name: 'MODS', exact: true }).click();
 await page.locator('.cols-mods.list-row', { hasText: game.name }).click();
@@ -290,8 +315,11 @@ step(`engine of the room: ${await checksum()}`);
 // player's row (the first "Random" of the room) is a menu of the lobby, not a select.
 await page.getByText('Random', { exact: true }).first().click();
 await page.waitForTimeout(800);
-const usa = page.getByText('USA', { exact: true });
-if (await usa.count()) { await usa.first().click(); step('army: USA'); } else step('no army USA in the menu');
+const ARMY = process.env.ARMY || 'USA';
+// Zero Hour's armies stand in the columns of their sides, the army of the side itself first; those of Generals in a list.
+const column = page.locator('.army-side').filter({ has: page.locator('.label', { hasText: new RegExp(`^${ARMY}$`, 'i') }) }).locator('.army-option');
+const usa = await column.count() ? column : page.getByText(ARMY, { exact: true });
+if (await usa.count()) { await usa.first().click(); step(`army: ${ARMY}`); } else step(`no army ${ARMY} in the menu`);
 await page.waitForTimeout(1000);
 await page.getByRole('button', { name: '+ Bot' }).first().click();
 await page.waitForFunction(() => !document.body.innerText.includes('Cannot play'), null, { timeout: 60000 }).catch(() => step('still cannot play'));
@@ -299,12 +327,22 @@ await page.waitForTimeout(1500);
 await page.screenshot({ path: `${out}/room-${visit}.png` });
 await page.getByRole('button', { name: 'START THE MATCH', exact: true }).click();
 await page.waitForFunction(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true, null, { timeout: 120000 })
-  .then(() => step(`the match of ${MOD} shows`), (e) => step('no match: ' + e.message.split('\n')[0]));
+  .then(() => step(`the match of ${MOD} shows`), async (e) => {
+    // Without the match there is nothing to take pictures of: the page and the engine's own log say why.
+    console.log(`FAIL ${visit}: no match: ` + e.message.split('\n')[0]);
+    await page.screenshot({ path: `${out}/no-match.png` });
+    writeFileSync(`${out}/engine-log.txt`, await Promise.race([engine()?.evaluate(() => document.getElementById('log')?.textContent ?? '').catch((x) => x.message),
+      new Promise((resolve) => setTimeout(() => resolve('(the page of the engine does not answer)'), 5000))]) ?? '(no page of the engine)');
+    await context.close();
+    process.exit(1);
+  });
 // The pictures, then the end of the run: the rest of games-mod.mjs (the strings, the ending) is not this check's.
 const snap = async (name) => {
   const png = await engine().evaluate(async () => {
     if (!window.commanders.snapshot) return null;
-    const blob = await window.commanders.snapshot();
+    // An engine under the lobby draws no frame, and has no picture.
+    const blob = await Promise.race([window.commanders.snapshot(), new Promise((resolve) => setTimeout(() => resolve(null), 8000))]);
+    if (!blob) return null;
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let text = '';
     for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -316,6 +354,71 @@ const snap = async (name) => {
 // Coordinates of the 1600x900 page: the star button of the control bar, the third power of rank 1 (USA: Spy Drone), Done.
 const STAR = [1505, 667], POWER3 = [877, 197], DONE = [999, 615];
 await page.waitForTimeout(8000); await snap('start');
+// CLICKS: steps in turn, a picture after each: "name:x,y" a click there, "name:hover:x,y", "name:right:x,y", "name:key:<Key>",
+// "name:drag:x,y:x,y", "name:wait:<ms>" and "name:lobby:<ms>"; the page is 1600x900. PAGE_SHOTS=1: pictures of the page, not of the engine.
+if (process.env.CLICKS) {
+  let n = 0;
+  for (const one of process.env.CLICKS.split(' ').filter(Boolean)) {
+    const [name, ...rest] = one.split(':');
+    const kind = /^[\d.]+,[\d.]+$/.test(rest[0]) ? 'click' : rest.shift();
+    const points = rest.map((p) => p.split(',').map(Number));
+    if (kind === 'key') await page.keyboard.press(rest[0]);
+    else if (kind === 'wait') await page.waitForTimeout(Number(rest[0]));
+    // "name:lobby:<ms>": until the lobby shows the ending of the match.
+    else if (kind === 'lobby') await mainMenu.waitFor({ timeout: Number(rest[0]) }).then(() => step('the lobby shows the ending'), () => console.log(`FAIL ${visit}: no ending of the match in the lobby in ${rest[0]} ms`));
+    else {
+      await page.mouse.move(...points[0]);
+      if (kind === 'click') await page.mouse.click(...points[0]);
+      if (kind === 'right') await page.mouse.click(...points[0], { button: 'right' });
+      if (kind === 'drag') { await page.mouse.down(); await page.mouse.move(...points[1], { steps: 12 }); await page.mouse.up(); }
+    }
+    await page.waitForTimeout(kind === 'hover' ? 2000 : 1200);
+    const file = `${String(++n).padStart(2, '0')}-${name}`;
+    if (process.env.PAGE_SHOTS) await page.screenshot({ path: `${out}/${file}.png` }); else await snap(file);
+  }
+  writeFileSync(`${out}/engine-log.txt`, await engine().evaluate(() => document.getElementById('log')?.textContent ?? ''));
+  // The strings of a game with an engine of its own are not kept as ours keeps them.
+  const missed = game.enginePath ? null : await missingStrings();
+  step(`strings the engine misses: ${missed ? missed.labels.join(', ') || 'none' : 'not counted'}`);
+  step('pictures of the clicks taken');
+  await context.close();
+  process.exit(0);
+}
+// Zero Hour Reforged (talents-check.sh): the strip of the talents beside the general's powers. TALENTS: the points of the page
+// to click in turn, "x,y x,y", with a picture after each; a last point given as "hover:x,y" shows its tooltip.
+if (process.env.TALENTS !== undefined) {
+  await page.mouse.click(...STAR); await page.waitForTimeout(2500); await snap('talents');
+  let n = 0;
+  for (const at of process.env.TALENTS.split(' ').filter(Boolean)) {
+    const [x, y] = at.replace('hover:', '').split(',').map(Number);
+    await page.mouse.move(x, y);
+    if (!at.startsWith('hover:')) await page.mouse.click(x, y);
+    await page.waitForTimeout(at.startsWith('hover:') ? 2500 : 1500);
+    await snap(`talents-${++n}`);
+  }
+  const missed = await missingStrings();
+  step(`strings the engine misses: ${missed ? missed.labels.join(', ') || 'none' : 'not counted'}`);
+  step('pictures of the talents taken');
+  await context.close();
+  process.exit(0);
+}
+// A battle of the scenario (talents-check.sh with BATTLE): <pictures>x<milliseconds between them>, and the costs of the frames.
+if (process.env.BATTLE) {
+  const [count, every] = process.env.BATTLE.split('x').map(Number);
+  await engine().evaluate(() => window.commanders.logFrames());
+  const from = Date.now();
+  for (let n = 1; n <= count; n++) {
+    await page.waitForTimeout(Math.max(0, from + n * every - Date.now()));
+    if (process.env.BATTLE_PAGE) await page.screenshot({ path: `${out}/battle-${String(n).padStart(2, '0')}.png` });
+    else await snap(`battle-${String(n).padStart(2, '0')}`);
+  }
+  await engine().evaluate(() => window.commanders.logFrames());
+  await page.waitForTimeout(1500);
+  writeFileSync(`${out}/engine-log.txt`, await engine().evaluate(() => document.getElementById('log')?.textContent ?? ''));
+  step('pictures of the battle taken');
+  await context.close();
+  process.exit(0);
+}
 // The Command Center stands where the camera looks at the start: a click there selects it.
 await page.mouse.click(800, 420); await page.waitForTimeout(2500); await snap('cc');
 await page.mouse.click(...STAR); await page.waitForTimeout(2500); await snap('powers');

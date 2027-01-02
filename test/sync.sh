@@ -12,6 +12,9 @@ DEST=commanders-host/test
 tar --no-xattrs -C "$SUITE_DIR" --exclude .DS_Store -cf - . | "${SSH[@]}" "rm -rf $DEST.new && mkdir -p $DEST.new && tar -xf - -C $DEST.new \
 	&& chmod +x $DEST.new/*.sh $DEST.new/*/*.sh && find \$(dirname $DEST) -maxdepth 1 -name \"\$(basename $DEST).old.*\" -mmin +1440 -exec rm -rf {} + \
 	&& { [ ! -e $DEST ] || mv $DEST $DEST.old.\$(date +%s); } && mv $DEST.new $DEST && echo installed \$HOME/$DEST"
+# the stand that zhr-tour runs; the scripts that serve the page and take the match are in the client's own tree
+LAB="$SUITE_DIR/../zh-reforged/client/lab"
+CLIENT_TREE="${CLIENT_TREE:-$HOME/work/ZeroHourReforged-web}" "$LAB/lab.sh" scripts
 if [ "${1:-}" = --sources ]; then
 	install_remote
 	INFO="$("${SSH[@]}" ". \$HOME/$DEST/lib/common.sh; k=\$(kit_path ${2:-newest}); d=\$(kit_dir \"\$k\"); echo \$k; kit_info \"\$d\"")"

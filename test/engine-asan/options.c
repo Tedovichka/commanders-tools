@@ -1,0 +1,1 @@
+const char* __asan_default_options(void) { return "halt_on_error=0:report_globals=0:detect_odr_violation=0:detect_leaks=0:alloc_dealloc_mismatch=0:new_delete_type_mismatch=0:quarantine_size_mb=64:malloc_context_size=0"; }

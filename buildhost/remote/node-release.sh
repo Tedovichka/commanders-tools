@@ -10,6 +10,8 @@
 #   node-release.sh start <kit>      the color that is not current at releases/<kit>, without a drain file, enabled and
 #                                    started, with the services as install-node-colors.sh of the kit writes them. Exit 3 when
 #                                    that color still runs: it drains the games of a kit before.
+#   node-release.sh bound            the bound of the memory of one color (MemoryMax of its limits.conf, where it has one) for
+#                                    both together, which start sets too.
 #   node-release.sh switch           current: the color that start started. The other drains (its drain file: it takes
 #                                    no new game and stops once it has none, run-node.sh) and is disabled.
 #   node-release.sh gc [<keep>]      removes the releases that no color names and no process runs from, but the newest
@@ -86,7 +88,26 @@ untar() {
 	{ "${AS[@]}" tar -C "$1" -xUf - 2>&1 || true; } | { grep -v 'Directory not empty\|Exiting with failure' || true; } | head -3 >&2
 }
 
+# bound: both colors run for a while after a deploy, each with a bound of its own: together they took the memory of the
+# whole machine, and the staging stand hung with its lobby. The slice that systemd makes for the two gets the bound of one.
+bound() {
+	local limit slice
+	# No such file where the node has no bound, as on a machine of its own.
+	limit="$(sed -n 's/^MemoryMax=//p' "/etc/systemd/system/$UNIT@.service.d/limits.conf" 2>/dev/null | tail -1 || true)"
+	[ -n "$limit" ] || return 0
+	slice="$(systemctl show "$UNIT@blue" -p Slice --value)"
+	case "$slice" in
+		system-*.slice) ;;
+		*) echo "$UNIT@blue is in $slice: no bound for both colors" >&2; return 0 ;;
+	esac
+	sudo systemctl set-property "$slice" "MemoryMax=$limit"
+	echo "both colors of $UNIT: $limit of memory at most"
+}
+
 case "${1:-}" in
+	bound)
+		bound
+		;;
 	state)
 		cur="$(current)"
 		echo "colors=$([ -n "$cur" ] && echo yes || echo no) current=$cur idle=$(other "${cur:-green}") blue=$(kit_of blue) green=$(kit_of green)" \
@@ -144,6 +165,7 @@ case "${1:-}" in
 		"${AS[@]}" ln -sfn "releases/$kit" "$ROOT/.$color.new"
 		"${AS[@]}" mv -T "$ROOT/.$color.new" "$ROOT/$color"
 		"${AS[@]}" rm -f "$ROOT/data/node-games-$color/drain"
+		bound
 		sudo systemctl enable --now "$UNIT@$color" 2>&1 | grep -v '^Created symlink' || true
 		sleep 3
 		echo "$UNIT@$color: $(active "$color"), $kit"
@@ -221,7 +243,7 @@ case "${1:-}" in
 		running blue
 		;;
 	*)
-		sed -n '2,32p' "$0" >&2
+		sed -n '2,30p' "$0" >&2
 		exit 2
 		;;
 esac

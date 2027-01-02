@@ -41,7 +41,10 @@ if (profile.startsWith('cdp:')) {
 } else {
   context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, viewport: { width: 1600, height: 900 },
-    args: ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+    // A game with an engine page of its own (enginePath) draws on WebGPU; with QA_GPU=webgl the browser has none.
+    args: game.enginePath && process.env.QA_GPU !== 'webgl'
+      ? ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--autoplay-policy=no-user-gesture-required', '--mute-audio']
+      : ['--ignore-gpu-blocklist', '--use-gl=angle', '--use-angle=gl-egl', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
   });
 }
 // Where the browser has the picker of its own, the stand-in replaces it; where it has none, there is none.
@@ -62,9 +65,11 @@ await context.addInitScript((kind) => {
 await context.route(/\/engine\/[^/]+\/engine-worker\.js(\?.*)?$/, async (route) => {
   const response = await route.fetch();
   const keep = `{ const keep = (p) => p.then((r) => { for (const v of Object.values((r.instance || r).exports)) if (v instanceof WebAssembly.Memory) self.__wasmMemory = v; return r; });
+  // An engine with threads gets its memory with its imports.
+  const given = (imports) => { for (const module of Object.values(imports || {})) for (const v of Object.values(module || {})) if (v instanceof WebAssembly.Memory) self.__wasmMemory = v; };
   const i = WebAssembly.instantiate, s = WebAssembly.instantiateStreaming;
-  WebAssembly.instantiate = function (...a) { return keep(i.apply(this, a)); };
-  if (s) WebAssembly.instantiateStreaming = function (...a) { return keep(s.apply(this, a)); }; }
+  WebAssembly.instantiate = function (...a) { given(a[1]); return keep(i.apply(this, a)); };
+  if (s) WebAssembly.instantiateStreaming = function (...a) { given(a[1]); return keep(s.apply(this, a)); }; }
 `;
   await route.fulfill({ response, body: keep + await response.text() });
 });
@@ -73,7 +78,8 @@ await context.route(/\/engine\/[^/]+\/engine-worker\.js(\?.*)?$/, async (route) 
 // AsciiString, 0 after it).
 async function missingStrings() {
   for (const worker of page.workers()) {
-    const found = await worker.evaluate((labels) => {
+    // A thread that waits for another one answers nothing: the next worker is asked after 10 s.
+    const asked = worker.evaluate((labels) => {
       if (!self.__wasmMemory)
         return null;
       const m = new Uint8Array(self.__wasmMemory.buffer);
@@ -103,6 +109,9 @@ async function missingStrings() {
         table[l] = find(Uint8Array.from([...l].map((c) => c.charCodeAt(0)).concat(0))).length;
       return { missing: at.length, labels: [...missed].sort(), table };
     }, TABLE_LABELS).catch(() => null);
+    const found = await Promise.race([asked, new Promise((done) => setTimeout(() => done('no answer'), 10000))]);
+    if (found === 'no answer')
+      continue;
     if (found)
       return found;
   }
@@ -215,7 +224,8 @@ if (kind === 'other') {
   await finish();
 }
 const started = Date.now();
-const download = card.getByRole('button', { name: /DOWNLOAD AND PLAY/ });
+// UPDATE when the folder of the game keeps the archives of another build of the mod (a kit tested before): the changed ones download.
+const download = card.getByRole('button', { name: /DOWNLOAD AND PLAY|UPDATE · UP TO/ });
 if (await download.isVisible().catch(() => false)) {
   await download.click();
   // Brave without its setting: the steps to turn it on, and nothing downloads.
@@ -277,13 +287,20 @@ await page.waitForFunction(() => document.querySelector('iframe.engine')?.conten
 // The strings once the match's screen has drawn them: counted again every 2 s until the count holds (at least 6 s in,
 // at most 40 s), whatever the speed of the game.
 let strings = null;
-for (let since = Date.now(), last = -1; Date.now() - since < 40000; last = strings?.missing ?? -1) {
+// An engine of its own does not keep them as ours keeps them.
+if (game.enginePath) {
+  step('strings: of an engine of its own, not counted');
+  await page.waitForTimeout(6000);
+}
+for (let since = Date.now(), last = -1; !game.enginePath && Date.now() - since < 40000; last = strings?.missing ?? -1) {
   await page.waitForTimeout(2000);
   strings = await missingStrings();
   if (strings && strings.missing === last && Date.now() - since >= 6000)
     break;
 }
-if (!strings)
+if (game.enginePath)
+  ;
+else if (!strings)
   console.log(`FAIL ${visit}: no memory of the engine to count its strings in`);
 else {
   writeFileSync(`${out}/missing-${visit}.txt`, strings.labels.join('\n') + '\n');

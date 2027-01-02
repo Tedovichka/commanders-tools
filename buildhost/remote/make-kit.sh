@@ -300,6 +300,13 @@ else
 		gzip -9 -n -c "$bin" > "$SERVER/site/benchmark/$(basename "$bin").gz"
 		echo "site/benchmark/$(basename "$bin").gz: a recording of protocol $PROTOCOL"
 	done
+	# Those of the other games (record-mod.sh), kept gzipped: of every game, as a site keeps mods that this kit has not.
+	for gz in "$BENCH_DIR"/*-p"$PROTOCOL"-v2.bin.gz; do
+		[ -f "$gz" ] || continue
+		mkdir -p "$SERVER/site/benchmark"
+		cp -l "$gz" "$SERVER/site/benchmark/" 2>/dev/null || cp "$gz" "$SERVER/site/benchmark/"
+		echo "site/benchmark/$(basename "$gz"): a recording of protocol $PROTOCOL"
+	done
 	if [ -f "$SERVER/site/benchmark/$BENCH_NAME.bin.gz" ]; then
 		BENCH_LINE="$BENCH_NAME, in site/benchmark"
 	else
@@ -307,6 +314,17 @@ else
 	fi
 fi
 case "$BENCH_LINE" in none:*) echo "WARNING: the benchmark of the settings for protocol ${PROTOCOL:-?}: $BENCH_LINE" >&2 ;; esac
+# The checksums of the data that the recordings need: the lobby offers a game the one of its own data (BenchmarkFiles.For).
+BENCH_DATA="$(python3 -I -c 'import glob, gzip, sys
+for path in glob.glob(sys.argv[1] + "/*-v2.bin.gz"):
+    with gzip.open(path) as f:
+        for line in f:
+            if line.strip() == b"#broadcast":
+                break
+            if line.startswith(b"dataChecksum="):
+                print(line.split(b"=")[1].strip().decode())' "$SERVER/site/benchmark" 2>/dev/null | sort -u | tr '\n' ' ')"
+# What the site has of them, by their contents: a deploy sends them only when they changed (deploy-parts.py).
+BENCH_SET="$(cd "$SERVER/site/benchmark" 2>/dev/null && find . -type f | sort | xargs -r sha256sum | sha256sum | cut -c1-16)"
 # The archives, each at its address with the hash of its content (?v=), which the lobby lets the browsers keep for good
 # (SiteCache): a page loaded again downloads none of them, and a changed archive has a new address. Their sizes go with
 # them for the progress of their download.
@@ -462,7 +480,7 @@ else
 fi
 [ -n "$TPATCH_FROM" ] && rm -rf "$TPATCH_FROM"
 # The mods. inputs/mods/<id>/VERSION names the build of each, and <version>/ there holds its archives, mod.json,
-# maps-<id>.json and mod.ini (what the engine started on the folder hides, tools/mods/mod-manifest.py). For each:
+# maps-<id>.json (unless its mod.json names none) and mod.ini (what the engine started on the folder hides, tools/mods/mod-manifest.py). For each:
 #   game/mods/<id>/   the archives, mod.json and mod.ini: the -mod folder of the mod's game servers (games.json:
 #                     serverMod "mods/<id>"; -mod reads the folder with its subfolders, so one build only, flat);
 #   site/mods/<id>/   index.json (make-mod-index.py of the lobby, which lists mod.ini as "files") and <version>/ with the
@@ -483,7 +501,10 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 	fi
 	MOD_VERSION="$(head -n 1 "$VERSION_FILE")"
 	MOD_SRC="$MODS_DIR/$MOD_ID/$MOD_VERSION"
-	[ -f "$MOD_SRC/mod.json" ] && [ -f "$MOD_SRC/maps-$MOD_ID.json" ] || { echo "no mod.json or maps-$MOD_ID.json in $MOD_SRC" >&2; exit 1; }
+	[ -f "$MOD_SRC/mod.json" ] || { echo "no mod.json in $MOD_SRC" >&2; exit 1; }
+	# A mod that plays the maps of Zero Hour names none in its mod.json ("mapsFile": "", zh-reforged).
+	MOD_MAPS="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("mapsFile", sys.argv[2]))' "$MOD_SRC/mod.json" "maps-$MOD_ID.json")"
+	[ -z "$MOD_MAPS" ] || [ -f "$MOD_SRC/maps-$MOD_ID.json" ] || { echo "no maps-$MOD_ID.json in $MOD_SRC" >&2; exit 1; }
 	MOD_GAME="$SERVER/game/mods/$MOD_ID"
 	MOD_SITE="$SERVER/site/mods/$MOD_ID"
 	mkdir -p "$MOD_GAME" "$MOD_SITE/$MOD_VERSION"
@@ -500,9 +521,13 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 		[ -f "$MOD_SRC/$EDITS_FILE" ] || { echo "no $EDITS_FILE in $MOD_SRC, which its mod.ini names" >&2; exit 1; }
 		cp "$MOD_SRC/$EDITS_FILE" "$MOD_GAME/"
 	done
+	# What the browsers get: the archives of the game servers, or for a game with an engine of its own (games.json: engine)
+	# those of client/ of the build, which that engine reads.
+	MOD_CLIENT="$MOD_GAME"
+	[ -d "$MOD_SRC/client" ] && MOD_CLIENT="$MOD_SRC/client"
 	if [ "${MOD_LINKS:-1}" = 1 ]; then
-		for big in "$MOD_GAME"/*.big; do
-			ln "$big" "$MOD_SITE/$MOD_VERSION/"
+		for big in "$MOD_CLIENT"/*.big; do
+			ln "$big" "$MOD_SITE/$MOD_VERSION/" 2>/dev/null || cp "$big" "$MOD_SITE/$MOD_VERSION/"
 		done
 	fi
 	# The index hashes every archive of the mod: made once per build of the mod and indexer, then taken as it was.
@@ -511,15 +536,16 @@ for VERSION_FILE in "$MODS_DIR"/*/VERSION; do
 		cp "$INDEX_CACHE" "$MOD_SITE/index.json"
 		echo "$MOD_SITE/index.json: as made before for $MOD_ID $MOD_VERSION"
 	else
-		python3 -I "$MOD_INDEXER" "$MOD_GAME" "$MOD_ID" "$MOD_VERSION" "$MOD_SITE"
+		python3 -I "$MOD_INDEXER" "$MOD_CLIENT" "$MOD_ID" "$MOD_VERSION" "$MOD_SITE"
 		cp "$MOD_SITE/index.json" "$INDEX_CACHE"
 	fi
-	cp "$MOD_SRC/mod.json" "$MOD_SRC/maps-$MOD_ID.json" "$MOD_SITE/$MOD_VERSION/"
+	cp "$MOD_SRC/mod.json" "$MOD_SITE/$MOD_VERSION/"
+	[ -z "$MOD_MAPS" ] || cp "$MOD_SRC/maps-$MOD_ID.json" "$MOD_SITE/$MOD_VERSION/"
 	# The files of ours that the index lists beside the archives ("files": mod.ini). make-mod-index.py copies them there, but
 	# an index from the cache skips it: every kit after the first build of a mod had no site/mods/<id>/<version>/mod.ini,
 	# and a browser's download of the mod stopped at its 404 ("Contra X: mod.ini: 404"). The live site kept the one of its
 	# first deploy.
-	[ -f "$MOD_GAME/mod.ini" ] && cp "$MOD_GAME/mod.ini" "$MOD_SITE/$MOD_VERSION/"
+	[ "$MOD_CLIENT" = "$MOD_GAME" ] && [ -f "$MOD_GAME/mod.ini" ] && cp "$MOD_GAME/mod.ini" "$MOD_SITE/$MOD_VERSION/"
 	for EDITS_FILE in ${MOD_EDITS[@]+"${MOD_EDITS[@]}"}; do
 		cp "$MOD_GAME/$EDITS_FILE" "$MOD_SITE/$MOD_VERSION/"
 	done
@@ -536,7 +562,34 @@ with open(sys.argv[2], "w") as f:
     json.dump(index, f, indent=2)
     f.write("\n")' "$MOD_SITE/index.json" "$MOD_SITE/$MOD_VERSION/index.json"
 	MOD_CHECKSUM="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["dataChecksum"])' "$MOD_SRC/mod.json")"
+	case " $BENCH_DATA" in *" $MOD_CHECKSUM "*) ;; *) echo "WARNING: no recording of the benchmark for $MOD_ID $MOD_VERSION, data $MOD_CHECKSUM: the settings offer it none (tools/benchmark/record-mod.sh <kit> $MOD_ID, REPLACE=1)" >&2 ;; esac
 	MOD_LINES+=("Mod ${MOD_ID} ${MOD_VERSION}, data checksum ${MOD_CHECKSUM}: game/mods/${MOD_ID} for its game servers, site/mods/${MOD_ID} for the browsers")
+	# The engine page of a game with an engine of its own: inputs/engines/<engine>/<version>/, as its build packed it, with
+	# the names of what this kit's game server numbers for the mod. It goes to site/engine/<engine>-<hash of its files>, where
+	# the browsers keep it for good, and the page that the lobby names (Matches.EnginePathOf), site/engine/<commit>-<engine>,
+	# is its index.html with that folder as its base.
+	MOD_ENGINE="$(python3 -I -c 'import json, sys
+games = json.load(open(sys.argv[1]))
+games = games["games"] if isinstance(games, dict) else games
+print(next((g.get("engine", "") for g in games if g["id"] == sys.argv[2]), ""))' "$LOBBY_TREE/src/Lobby.Server/games.json" "$MOD_ID")"
+	if [ -n "$MOD_ENGINE" ]; then
+		ENGINE_SRC="$KITS/inputs/engines/$MOD_ENGINE/$(head -n 1 "$KITS/inputs/engines/$MOD_ENGINE/VERSION")"
+		[ -f "$ENGINE_SRC/index.html" ] || { echo "no engine page of $MOD_ENGINE in $ENGINE_SRC" >&2; exit 1; }
+		[ -d "$MOD_SRC/client" ] || { echo "$MOD_ID runs on the engine $MOD_ENGINE, but $MOD_SRC has no client/" >&2; exit 1; }
+		cp -R "$ENGINE_SRC" "$STAGE/engine-page"
+		"$HERE/engine-names.sh" "$SERVER/game" "$MOD_GAME" "$STAGE/engine-page/names.txt"
+		ENGINE_HASH="$(cd "$STAGE/engine-page" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
+		ENGINE_PAGE="$MOD_ENGINE-$ENGINE_HASH"
+		mv "$STAGE/engine-page" "$SERVER/site/engine/$ENGINE_PAGE"
+		mkdir -p "$SERVER/site/engine/$WEB_ENGINE_COMMIT-$MOD_ENGINE"
+		python3 -I -c 'import sys
+page = open(sys.argv[1], encoding="utf-8").read()
+head = page.index("<head>") + len("<head>")
+assert "<base" not in page
+open(sys.argv[2], "w", encoding="utf-8").write(page[:head] + "\n<base href=\"/engine/%s/\">" % sys.argv[3] + page[head:])' \
+			"$ENGINE_SRC/index.html" "$SERVER/site/engine/$WEB_ENGINE_COMMIT-$MOD_ENGINE/index.html" "$ENGINE_PAGE"
+		MOD_LINES+=("Engine ${MOD_ENGINE} ${ENGINE_HASH}: the page of ${MOD_ID} for the browsers, version $(basename "$ENGINE_SRC"), at site/engine/${ENGINE_PAGE}")
+	fi
 done
 MOD_TEXT="$(printf '%s\n' ${MOD_LINES[@]+"${MOD_LINES[@]}"})"
 cp "$LOBBY_TREE/deploy/linux/run-lobby.sh" "$LOBBY_TREE/deploy/linux/run-node.sh" "$LOBBY_TREE/deploy/linux/find-zero-hour.sh" \
@@ -555,7 +608,8 @@ ${TPATCH_LINE:+${TPATCH_LINE}
 }${MOD_TEXT:-No mods}
 Browser version: the lobby at site/app, the engine page at site/engine/${WEB_ENGINE_COMMIT} from branch ${WEB_ENGINE_BRANCH}, the patch at site/patch/${PATCH_ID}
 Protocol ${PROTOCOL:-unknown}; the benchmark of the settings: ${BENCH_LINE}
-${NATIVE_ENGINE:+Native client: its engine at site/engine/${WEB_ENGINE_COMMIT}/windows (CommandersEngine.exe, Windows i686) from the same commit
+${BENCH_SET:+Benchmark recordings: ${BENCH_SET}
+}${NATIVE_ENGINE:+Native client: its engine at site/engine/${WEB_ENGINE_COMMIT}/windows (CommandersEngine.exe, Windows i686) from the same commit
 }${NATIVE_SHELL:+Native client: its shell at site/download/CommandersOnline.exe (Windows x64) from the same commit
 }${NATIVE_SHELL_TEST:+Native client: the build of its shell for the suite, with --screenshot and --test-script, at test/CommandersOnline-test.exe, not on the site
 }${NATIVE_SHELL_LINUX:+Native client: its shell for Linux at site/download/commanders-online (x86_64, WebKitGTK 4.1) from the same commit

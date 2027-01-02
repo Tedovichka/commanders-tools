@@ -3,6 +3,7 @@
 without a game server, with the camera on a script, and measures how it draws.
 
     make-benchmark.py <server.cfg> <broadcast.raw> <camera.txt> <out.bin> --protocol N [--name NAME] [--seconds N] [--camera-height P]
+                      [--game ID] [--map-name NAME] [--camera-orbit DEGREES]
 
 server.cfg is the config of the game server that recorded the broadcast (broadcastFile=): its gameOptions and its
 rate of the logic. --protocol is the version of the protocol of that game server (PROTOCOL_VERSION of its
@@ -11,10 +12,15 @@ Protocol.h): an engine plays only a recording of its own protocol. camera.txt ha
 zoom 1 the default and less closer, the yaw and the pitch in degrees, a negative pitch for the one of the game).
 --camera-height is the limit of the camera in percent of the game's MaxCameraHeight for the whole run, the same for
 every player whatever their own setting: 300 by default, the farthest a player can set; 0 leaves the player's own.
+--camera-orbit turns the camera so far around the middle of the starts during the recording, in place of the keys of a
+camera file (then <camera.txt> is -), for a map whose middle nobody measured.
+--game is the game of the lobby that it was recorded on, for a game whose data checksum the lobby does not know, and
+--map-name its map's name for the players: comments for the engine, which takes no line it does not know, read by the lobby.
 The benchmark is a config of the client (-authoritativeClient): its lines, then "#broadcast", then the records of
 the broadcast.
 """
 import argparse
+import os
 import re
 import struct
 import sys
@@ -77,6 +83,9 @@ def main():
     parser.add_argument('--seconds', type=int, default=0, help='how long it plays, from the frames by default')
     parser.add_argument('--camera-height', type=int, default=300,
                         help="the camera's limit in percent of the game's, 50 to 300 (engine 20a4c006 on); 0 for the player's own")
+    parser.add_argument('--camera-orbit', type=float, help='degrees around the middle of the starts, in place of keys')
+    parser.add_argument('--map-name', default='', help='the name of the map in the lobby')
+    parser.add_argument('--game', default='', help='the id of the game in the lobby')
     args = parser.parse_args()
     if args.camera_height != 0 and not 50 <= args.camera_height <= 300:
         sys.exit('the camera height is 50 to 300 percent, or 0 for the player\'s own')
@@ -102,7 +111,9 @@ def main():
     frames, ended = check_records(data)
     seconds = args.seconds or round(frames / rate)
     cameras = []
-    with open(args.camera, encoding='utf-8') as f:
+    if (args.camera == '-') != (args.camera_orbit is not None):
+        sys.exit('either the keys of a camera file or --camera-orbit')
+    with open(os.devnull if args.camera == '-' else args.camera, encoding='utf-8') as f:
         for line in f:
             line = line.split('#', 1)[0].strip()
             if line:
@@ -113,6 +124,7 @@ def main():
     header = [
         '# Commanders Online benchmark %s: a recorded broadcast that the engine plays as a spectator' % args.name,
         'benchmark=%s' % args.name,
+    ] + (['#game=%s' % args.game] if args.game else []) + (['#map=%s' % args.map_name] if args.map_name else []) + [
         'protocol=%d' % args.protocol,
         'logicFramesPerSecond=%d' % rate,
         'dataChecksum=%s' % checksum,
@@ -120,6 +132,7 @@ def main():
         'slot=%d' % slot,
         'gameOptions=%s' % options,
     ] + (['cameraHeight=%d' % args.camera_height] if args.camera_height else []) \
+        + (['cameraOrbit=%g' % args.camera_orbit] if args.camera_orbit is not None else []) \
         + ['camera=%s' % c for c in cameras] + ['#broadcast']
     with open(args.out, 'wb') as f:
         f.write(('\n'.join(header) + '\n').encode('utf-8'))

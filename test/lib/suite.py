@@ -97,6 +97,8 @@ REAL_TIME |= {'bench-quick', 'bench-profile'}
 # real second and takes the server's ready frame as frames of its own (NetAuthorityEngine toLocal), so at 4 times the
 # real time its button greyed four times as long as the 20 s of its recharge (v341: 29 % at frame 751, ready at 620).
 REAL_TIME |= {'contra-widow-jump'}
+# The client of Zero Hour Reforged itself, at the speed that players see.
+REAL_TIME |= {'zhr-client', 'zhr-watch', 'zhrm-watch', 'zhr-tour'}
 # The release checks (coord-*.mjs) that the cases of qa.mjs do not cover. Left out as duplicates: coord-chat-test
 # (chat-line), coord-room-checks (room-checks), coord-staging-match (bot-surrender, renderer-change). Not here:
 # coord-site-update (needs a second kit), coord-lobby-sizes (pictures only), coord-benchmark-strip and the case
@@ -110,12 +112,30 @@ COORD = {'folder-copy': 3, 'keep': 100, 'renderer-switch': 46, 'renderer-default
 # mod-contra), and WATCH on a match of Contra from a browser without it (watch-contra, when the kit carries Contra).
 # contra-widow-jump and contra-laser-fence (qa.mjs) play a match of Contra X with a scenario: a Widow that jumps and stays
 # selectable, a laser fence of the Laser General that the server places. Only with --mods or by name, and only on a kit
-# that carries Contra.
-MOD_CHECKS = ['watch-contra', 'contra-widow-jump', 'contra-laser-fence']
+# that carries Contra. zhr-client plays and zhr-watch
+# watches Zero Hour Reforged with the client of its own, on a kit that carries it; zhr-tour compares it with the mod's own
+# engine alone, order by order, for three armies.
+# zhr-<case>: that case of qa.mjs in a room of Zero Hour Reforged (QA_GAME): its engine has the menu, the pause, the saves
+# and the score screen of its own.
+ZHR_QA = {f'zhr-{case}': case for case in ('save-resume', 'save-exit', 'solo-away', 'two-reload', 'two-surrender', 'two-pause',
+                                           'spectator', 'network-drop', 'resize-match')}
+# zhrm-<case>: the same in a room of Zero Hour Remastered, whose engine draws on a Direct3D 11 of its own.
+ZHRM_QA = {f'zhrm-{case}': case for case in (*ZHR_QA.values(), 'bot-surrender')}
+ENGINE_QA = {**{case: ('zh-reforged', 'Zero Hour Reforged', of) for case, of in ZHR_QA.items()},
+             **{case: ('zh-remastered', 'Zero Hour Remastered', of) for case, of in ZHRM_QA.items()}}
+# <case>-webgl: the same in a browser without WebGPU, where these engines draw on WebGL 2.
+ENGINE_QA |= {f'{case}-webgl': of for case, of in ENGINE_QA.items()}
+REAL_TIME |= set(ENGINE_QA)
+# The first load of a map takes its engine 20 s and more on a busy machine, longer than the short waits of a stand; the
+# players' own servers wait two and three minutes.
+OWN_STAND_ENV |= {case: 'Lobby__WaitForPlayersSeconds=120 Lobby__RejoinWindowSeconds=90' for case in (*ENGINE_QA, 'zhr-client', 'zhr-watch', 'zhrm-watch')}
+MOD_CHECKS = ['watch-contra', 'contra-widow-jump', 'contra-laser-fence', 'zhr-client', 'zhr-watch', 'zhrm-watch', 'zhr-tour', *ENGINE_QA]
+# bench-mod-<id>: bench-local with that game's recording, in the engine that plays it; bench-mods has them all of the kit.
+BENCH_MOD = 'bench-mod-'
 MOD_ESTIMATE = 120
 COORD_BY_NAME = {'settings-account', 'settings-ui', 'settings-keep', 'download-gate', 'settings-audit'}
 UNIT = {'netauthority': 9, 'lobby': 13, 'engine-page': 3}
-SERVER = {'det4': 10, 'det4-save': 25, 'replay-keys': 30, 'retaliation': 31, 'generals-mod': 60}
+SERVER = {'det4': 10, 'det4-save': 25, 'replay-keys': 30, 'retaliation': 31, 'overlord': 62, 'old-save': 15, 'generals-mod': 60, 'zh-reforged': 45}
 # det32, the same game with 32 players, only by name (--cases det32): det4 holds the CRC.
 SERVER_BY_NAME = {'det32': 25}
 # With --native: det32 of the kit's Windows engine against a baseline engine under Wine (server/det32-wine.sh).
@@ -132,7 +152,7 @@ TIERS = {
     'full': [c for c in QA if c not in QA_BY_NAME] + [c for c in COORD if c not in COORD_BY_NAME],
     'bench': BENCH,
 }
-ESTIMATE = {**QA, **COORD, **UNIT, **SERVER, **SERVER_BY_NAME, **SERVER_NATIVE, 'watch-contra': 150, 'native': 300, 'native-linux': 300,
+ESTIMATE = {**QA, **COORD, **UNIT, **SERVER, **SERVER_BY_NAME, **SERVER_NATIVE, 'watch-contra': 150, 'zhr-client': 150, 'zhr-watch': 150, 'zhrm-watch': 150, 'zhr-tour': 2700, **{case: QA[of] + 60 for case, (_, _, of) in ENGINE_QA.items()}, 'native': 300, 'native-linux': 300,
             'desk-linux': 300, 'desk-windows': 300}
 
 
@@ -140,8 +160,12 @@ def is_mod_case(case):
     return case.startswith('mod-')
 
 
+def is_bench_mod(case):
+    return case.startswith(BENCH_MOD)
+
+
 def estimate(case):
-    return MOD_ESTIMATE if is_mod_case(case) else ESTIMATE.get(case, 60)
+    return MOD_ESTIMATE if is_mod_case(case) or is_bench_mod(case) else ESTIMATE.get(case, 60)
 
 
 def bash(command, *args, env=None, capture=True):
@@ -239,8 +263,13 @@ class Run:
     def command(self, case, stand, out):
         if case in QA:
             return ['bash', f'{HERE}/qa/run-case.sh', case, stand, out], 900
+        if is_bench_mod(case):
+            game = self.game_name(case[len(BENCH_MOD):])
+            return ['env', f'QA_BENCH_GAMES={game}', f'QA_GAME={game}', 'bash', f'{HERE}/qa/run-case.sh', 'bench-local', stand, out], 900
+        if case in ENGINE_QA:
+            return ['env', f'QA_GAME={ENGINE_QA[case][1]}', *(['QA_GPU=webgl'] if case.endswith('-webgl') else []), 'bash', f'{HERE}/qa/run-case.sh', ENGINE_QA[case][2], stand, out], 900
         if case in COORD or case in MOD_CHECKS or is_mod_case(case):
-            return ['bash', f'{HERE}/coord/run-coord.sh', case, stand, out], 900
+            return ['bash', f'{HERE}/coord/run-coord.sh', case, stand, out], 7200 if case == 'zhr-tour' else 900
         if case == 'native-linux':
             return ['env', f'SUITE_MODS={1 if self.args.mods else 0}', 'bash', f'{HERE}/native/run-native-linux.sh', stand, out], 3000
         if case in ('desk-linux', 'desk-windows'):
@@ -264,12 +293,22 @@ class Run:
             # C&C Generals on the Zero Hour engine, the mod generals of the kit: the check of its data, and a game of
             # computer players twice to a winner, the same CRCs (server/generals-mod.sh).
             return ['bash', f'{HERE}/server/generals-mod.sh', self.kit_dir, out], 1500
+        if case == 'zh-reforged':
+            # Zero Hour Reforged, the mod zh-reforged of the kit: the check of its data, the twelve generals at rank 10 with
+            # their talents, each game twice, and a save (server/zh-reforged.sh).
+            return ['bash', f'{HERE}/server/zh-reforged.sh', self.kit_dir, out], 1500
         if case == 'det32':
             return ['bash', f'{HERE}/server/det32.sh', self.kit_dir, out], 600
         if case == 'det32-wine':
             return ['bash', f'{HERE}/server/det32-wine.sh', self.kit_dir, out], 900
         if case == 'retaliation':
             return ['bash', f'{HERE}/server/retaliation.sh', self.kit_dir, out], 600
+        if case == 'overlord':
+            # Two battles of Overlords with bunkers, cannons and towers before clients without a display (server/overlord.sh).
+            return ['bash', f'{HERE}/server/overlord.sh', self.kit_dir, out], 300
+        if case == 'old-save':
+            # The live server's save loaded by the kit's (server/old-save.sh); OLD= the live kit's commit.
+            return ['bash', f'{HERE}/server/old-save.sh', self.kit_dir, out], 300
         if case.startswith('gfx-'):
             return ['bash', f'{HERE}/bench/bench.sh', 'gfx', case[4:], self.kit_dir, out], 1800
         if case.startswith('melee-'):
@@ -296,7 +335,7 @@ class Run:
     def gpu_wrap(self, case, cmd):
         if case in self.GPU_ALONE or case.startswith('gfx-') or case.startswith('melee-'):
             return ['flock', '-x', self.GPU_LOCK] + cmd
-        if case in QA or case in COORD or case in MOD_CHECKS or is_mod_case(case):
+        if case in QA or case in COORD or case in MOD_CHECKS or is_mod_case(case) or is_bench_mod(case):
             return ['flock', '-s', self.GPU_LOCK] + cmd
         return cmd
 
@@ -350,14 +389,17 @@ class Run:
         wanted = TIERS[self.tier]
         if self.args.cases:
             wanted = ['mod-contra' if c.strip() == 'contra' else c.strip() for c in self.args.cases.split(',') if c.strip()]
-            unknown = [c for c in wanted if c not in ESTIMATE and not is_mod_case(c) and c not in BENCH and c not in AB]
+            if 'bench-mods' in wanted:
+                wanted = [c for c in wanted if c != 'bench-mods'] + [f'{BENCH_MOD}{m}' for m in self.mods()]
+            unknown = [c for c in wanted if c not in ESTIMATE and not is_mod_case(c) and not is_bench_mod(c) and c not in BENCH and c not in AB]
             if unknown:
-                sys.exit(f'unknown cases: {", ".join(unknown)}; known: {", ".join(list(ESTIMATE) + BENCH + AB)}, mod-<id>')
+                sys.exit(f'unknown cases: {", ".join(unknown)}; known: {", ".join(list(ESTIMATE) + BENCH + AB)}, mod-<id>, bench-mod-<id>, bench-mods')
         if self.tier != 'bench' and any(c in AB for c in wanted):
             sys.exit('ab-server, ab-gfx and native-gfx measure: only in the bench tier (suite.sh bench --kit newest --cases ab-server)')
         if self.tier == 'full' and not self.args.cases:
             if self.args.mods:
                 wanted.extend(f'mod-{m}' for m in self.mods())
+                wanted.extend(f'{BENCH_MOD}{m}' for m in self.mods())
                 wanted.extend(MOD_CHECKS)
             if self.args.native:
                 wanted.append('native')
@@ -391,8 +433,12 @@ class Run:
                 if is_mod_case(case) and case[4:] not in self.mods():
                     self.skip(case, f'the kit carries no mod {case[4:]}')
                     continue
-                if case in MOD_CHECKS and 'contra' not in self.mods():
-                    self.skip(case, 'the kit carries no Contra')
+                if is_bench_mod(case) and case[len(BENCH_MOD):] not in self.mods():
+                    self.skip(case, f'the kit carries no mod {case[len(BENCH_MOD):]}')
+                    continue
+                needs = ENGINE_QA[case][0] if case in ENGINE_QA else 'zh-remastered' if case.startswith('zhrm-') else 'zh-reforged' if case.startswith('zhr-') else 'contra'
+                if case in MOD_CHECKS and needs not in self.mods():
+                    self.skip(case, f'the kit carries no {needs}')
                     continue
                 if case in OWN_STAND or case in REAL_TIME:
                     env = ' '.join(e for e in (OWN_STAND_ENV.get(case, ''), 'Lobby__GameServer__TimeScale=1' if case in REAL_TIME else '') if e)
@@ -423,6 +469,13 @@ class Run:
     def mods(self):
         """The ids of the mods the kit carries (game/mods/<id>/mod.json)."""
         return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(self.kit_dir, 'game', 'mods', '*', 'mod.json')))
+
+    def game_name(self, mod):
+        """A game of the kit as the lobby names it (lobby-server/games.json)."""
+        with open(os.path.join(self.kit_dir, 'lobby-server', 'games.json'), encoding='utf-8-sig') as f:
+            games = json.load(f)
+        games = games if isinstance(games, list) else games.get('games', [])
+        return next((g['name'] for g in games if g.get('id') == mod), mod)
 
     def skip(self, case, why):
         os.makedirs(os.path.join(self.dir, case), exist_ok=True)
@@ -455,7 +508,7 @@ class Run:
                 for case in cases:   # one measurement at a time, each under the lock
                     self.run_case(case)
             else:
-                if any(c in QA or c in COORD or is_mod_case(c) or c in (*MOD_CHECKS, 'native', 'native-linux') for c in cases):
+                if any(c in QA or c in COORD or is_mod_case(c) or is_bench_mod(c) or c in (*MOD_CHECKS, 'native', 'native-linux') for c in cases):
                     subprocess.run(['distrobox', 'enter', 'commanders-web', '--', 'true'], stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL)
                 if self.tier == 'smoke':

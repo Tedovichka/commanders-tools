@@ -1,0 +1,23 @@
+slot 0
+origin start
+money 50000
+rank 5
+sciencePurchasePoints 20
+object AmericaCommandCenter 0 0 0 0 1 0 -1 1 0 -
+object AmericaTankCrusader 230 -90 0 -1.5708 1 3 -1 2 0 -
+object AmericaTankCrusader 230 -50 0 -1.5708 1 0 -1 3 0 -
+object AmericaTankPaladin 230 -10 0 -1.5708 1 0 -1 4 0 -
+object AmericaTankPaladin 230 30 0 -1.5708 1 0 -1 5 0 -
+object AmericaInfantryRanger 180 -90 0 -1.5708 1 3 -1 6 0 -
+object AmericaInfantryRanger 180 -65 0 -1.5708 1 0 -1 7 0 -
+object AmericaInfantryRanger 180 -40 0 -1.5708 1 0 -1 8 0 -
+object AmericaInfantryRanger 180 -15 0 -1.5708 1 0 -1 9 0 -
+object AmericaInfantryMissileDefender 180 10 0 -1.5708 1 0 -1 10 0 -
+object AmericaVehicleTomahawk 160 90 0 -1.5708 1 0 -1 11 0 -
+object AmericaPowerPlant -180 -260 0 -1.5708 1 0 -1 12 0 -
+object AmericaVehicleComanche 120 120 0 -1.5708 1 0 -1 13 0 -
+slot 1
+origin start
+money 5000
+object GLACommandCenter 0 0 0 0 1 0 -1 14 0 -
+idle

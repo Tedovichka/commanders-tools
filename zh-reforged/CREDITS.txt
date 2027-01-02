@@ -1,0 +1,14 @@
+Zero Hour Reforged on the engine of Commanders Online
+
+The balance, the fixes of the game's data, the generals' talents and the effects of this mod are the work of the authors of
+CnCGeneralsZH-Reforged, https://github.com/olcayseygan/CnCGeneralsZH-Reforged:
+
+    Olcay Seygan, Ilyas Akin, Richard Louie Orilla
+
+on the source code of Command & Conquer Generals Zero Hour that Electronic Arts Inc. released under the GNU General Public
+License, version 3, with additional terms (LICENSE.txt).
+
+This is a modified version made for Commanders Online on 29 December 2026: the data files are the fork's of commit
+959203c066 (version 6.0.1), without its modes, menus, skins, sounds and what only its renderer draws; the code they need was
+written into, or adapted for, the engine of Commanders Online. The files here are under the same license. This mod is not
+affiliated with or endorsed by the authors of the fork or Electronic Arts Inc.

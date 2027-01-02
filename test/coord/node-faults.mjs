@@ -4,6 +4,9 @@
 //                                next host still loads: the match goes on, and one host of game servers is left for the node
 //   node node-faults.mjs oom     the memory of the main node is bounded while a match and playbacks run on it: the kernel ends
 //                                processes of the playbacks, the match and the node go on, nothing stays behind
+//   node node-faults.mjs mods    a match of each of MODS, one after another, on the small node, whose memory holds fewer hosts of
+//                                game servers than that: each match plays on, the kernel ends hosts alone and none again and
+//                                again; once there was no match for IDLE_MIN minutes, the host of the default game is left alone
 // CLIENTS: the test client of the build of the nodes (fake-clients). ACCOUNTS: the test's own accounts, made once (600).
 import * as signalR from '@microsoft/signalr';
 import dgram from 'node:dgram';
@@ -72,9 +75,9 @@ async function signIn(login) {
 }
 
 /** A match of the player against a bot, with a test client through the tunnel of the lobby. */
-async function match(player, game) {
+async function match(player, game, mapId = 'tournament-tundra') {
   const region = (await (await fetch(`${BASE}/api/regions`, { headers: headers(player.token) })).json())[0].id;
-  await player.call('CreateRoom', { name: 'Node faults', mapId: 'tournament-tundra', region, password: randomBytes(9).toString('base64url'),
+  await player.call('CreateRoom', { name: 'Node faults', mapId, game: game.id, region, password: randomBytes(9).toString('base64url'),
     settings: { startingCash: 10000, limitSuperweapons: false, allowSpectators: false, spectatorDelay: true, rated: false }, preset: 0 });
   await player.call('SetBot', 1, 0);
   await player.call('SetGame', game.id, 100);
@@ -242,9 +245,70 @@ async function oom(player, viewers, game) {
   }
 }
 
+async function mods(player, games) {
+  const maps = await (await fetch(`${BASE}/api/maps`)).json();
+  const unit = `commanders-local-node@${vm('readlink /srv/commanders-local-node/current')}`;
+  const group = `/sys/fs/cgroup$(systemctl show ${unit} -p ControlGroup --value)`;
+  const kills = () => Number(vm(`grep -w oom_kill ${group}/memory.events`).split(' ')[1]);
+  const anon = () => vm(`awk '/^anon /{print int($2/1048576)}' ${group}/memory.stat`);
+  // A game in a host has the command line of the host: the host itself is the one under the sandbox.
+  const hosts = () => {
+    const all = servers(unit).filter((p) => p.line.includes('-authoritativeServerHost'));
+    const own = vm(`for p in ${all.map((p) => p.pid).join(' ')}; do grep -qs bwrap /proc/$(awk '{print $4}' /proc/$p/stat 2>/dev/null)/comm && echo $p; done; true`)
+      .split('\n').map(Number);
+    return all.filter((p) => own.includes(p.pid));
+  };
+  const journal = (what) => Number(vm(`sudo journalctl -u ${unit} --since "@${Math.floor(t0 / 1000)}" -o cat | grep -cE '${what}' || true`));
+  const before = show(unit);
+  const killsBefore = kills();
+  log(`${unit}: bound ${Math.round(before.MemoryMax / 1048576)} MB, ${hosts().length} hosts, ${anon()} MB, ${killsBefore} killed before`);
+  const last = process.env.MODS.split(',').pop();
+  // The small node takes two games: the next match is on it only once the one before is gone, and its end has come.
+  const quit = async () => {
+    await player.call('AbandonMatch');
+    player.stop();
+    await until('the match before is gone', 40, async () => (await (await fetch(`${BASE}/api/status`)).json()).games === 0
+      && servers(unit).length === hosts().length);
+    await sleep(1);
+  };
+  for (const name of process.env.MODS.split(',')) {
+    const mod = games.find((g) => g.id === name);
+    const own = maps.filter((m) => m.games?.includes(name) && m.maxPlayers <= 4);
+    const id = await match(player, mod, (own.length ? own : maps.filter((m) => !m.games && m.id === 'tournament-tundra'))[0].id);
+    await until(`the match of ${name} runs`, 60, () => status(id)?.state === 'running');
+    check(unitOf(folder(id)) === unit, `${name} on ${unit}`);
+    // Its host loads beside it, which is when the memory runs out.
+    await sleep(8);
+    await goesOn(player, id, name);
+    const scores = vm(`for p in ${servers(unit).map((p) => p.pid).join(' ')}; do echo $p $(sudo cat /proc/$p/oom_score_adj); done`);
+    log(`${name}: ${servers(unit).length} processes, ${hosts().length} hosts, ${anon()} MB, ${kills() - killsBefore} killed`, JSON.stringify(scores));
+    if (name === last) {
+      // A second match of it, in its host.
+      await quit();
+      const again = await match(player, mod, own[0]?.id);
+      await until('a second match of it runs', 60, () => status(again)?.state === 'running');
+      await goesOn(player, again, `${name} again`);
+    }
+    await quit();
+  }
+  const ended = Date.now();
+  const starts = journal('Started the host of game servers of');
+  const killed = kills() - killsBefore;
+  log(`${starts} hosts started, ${killed} processes killed, ${hosts().length} hosts, ${anon()} MB`);
+  check(starts <= process.env.MODS.split(',').length + 2, `${starts} starts of hosts for ${process.env.MODS.split(',').length} games: none again and again`);
+  const minutes = Number(process.env.IDLE_MIN ?? 10);
+  await until('the hosts of the mods end', minutes * 60 + 90, async () => { await sleep(10); return hosts().length <= 1; });
+  const left = hosts();
+  log(`${Math.round((Date.now() - ended) / 1000)} s after the last match: ${left.length} hosts, ${anon()} MB`);
+  check(left.length === 1 && left[0].line.includes('/game/patch '), 'the host of the default game is left alone');
+  const after = show(unit);
+  check(after.MainPID === before.MainPID, `the node ran on: ${after.MainPID}`);
+}
+
 const page = await (await fetch(`${BASE}/app/`)).text();
 build = /\/app\/assets\/index-[^"']+\.js/.exec(page)?.[0] ?? '';
-const game = (await (await fetch(`${BASE}/api/games`)).json()).find((g) => g.isDefault);
+const games = await (await fetch(`${BASE}/api/games`)).json();
+const game = games.find((g) => g.isDefault);
 log(`${BASE}, ${build}, ${game.id} ${game.dataChecksum}`);
 const player = await signIn('qafaults1');
 try {
@@ -252,8 +316,10 @@ try {
     await kill(player, game);
   else if (process.argv[2] === 'oom')
     await oom(player, [await signIn('qafaults2'), await signIn('qafaults3')], game);
+  else if (process.argv[2] === 'mods')
+    await mods(player, games);
   else
-    throw new Error('kill or oom');
+    throw new Error('kill, oom or mods');
 } catch (error) {
   check(false, error.stack ?? String(error));
 }

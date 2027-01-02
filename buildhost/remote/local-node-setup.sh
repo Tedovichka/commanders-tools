@@ -8,7 +8,7 @@
 # Node__FirstPort, Node__LastPort, Node__RelayPort (free on the machine), the game servers' settings of the other nodes.
 # The node: /srv/commanders-local-node (NODE_ROOT), the services commanders-local-node@blue and @green (NODE_UNIT) as the
 # system user commanders-node, which cannot read the lobby's folder. Its games get a lower share of the processors than
-# the lobby, and at most MEMORY_MAX of memory (5500M) for each color, so that the kernel stops a game, not the lobby.
+# the lobby, and at most MEMORY_MAX of memory (5500M) for both colors together, so that the kernel stops a game, not the lobby.
 # Later deploys: node-release.sh copy, start and switch, by deploy.sh after the lobby restarted.
 set -euo pipefail
 KIT="$(cd "${1:?local-node-setup.sh <folder of the lobby kit> < node.env}" && pwd -P)"
@@ -41,6 +41,7 @@ sudo mkdir -p "/etc/systemd/system/$NODE_UNIT@.service.d"
 printf '[Service]\nNice=5\nCPUWeight=50\nMemoryMax=%s\nOOMScoreAdjust=500\n' "$MEMORY_MAX" \
 	| sudo tee "/etc/systemd/system/$NODE_UNIT@.service.d/limits.conf" >/dev/null
 sudo systemctl daemon-reload
+bash "$HERE/node-release.sh" bound
 sudo -u commanders-node ln -sfn "releases/$NAME" "$ROOT/blue"
 sudo -u commanders-node ln -sfn blue "$ROOT/current"
 sudo systemctl enable --now "$NODE_UNIT@blue" 2>&1 | grep -v '^Created symlink' || true

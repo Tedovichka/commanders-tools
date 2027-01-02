@@ -17,6 +17,13 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 await page.addInitScript(() => { delete window.showDirectoryPicker; });
+// ENGINE_PARAMS: more parameters for the engine's page, as modern=0 (the switches of its main.js), before it reads them.
+if (process.env.ENGINE_PARAMS) {
+  await page.addInitScript((more) => {
+    if (location.pathname.startsWith('/engine') && !location.search.includes(more))
+      history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + more + location.hash);
+  }, process.env.ENGINE_PARAMS);
+}
 page.on('pageerror', (e) => console.log('[pageerror] ' + e.message));
 // Keys and tokens in addresses stay out of the log (13 Nov the gate's key went into one).
 const hide = (url) => url.replace(/([?&](?:key|stagingKey|access_token|token)=)[^&]*/g, '$1…');
@@ -109,6 +116,21 @@ await page.getByRole('button', { name: 'START THE MATCH', exact: true }).click()
 step('start');
 await page.waitForFunction(() => document.querySelector('iframe.engine')?.contentWindow?.commanders?.match?.shown === true, null, { timeout: 300000 });
 step('the match shows');
+// A battle of the scenario (talents-check.sh with BATTLE): only its pictures, <pictures>x<milliseconds between them>.
+if (process.env.BATTLE) {
+  const [count, every] = process.env.BATTLE.split('x').map(Number);
+  const from = Date.now();
+  await page.waitForTimeout(8000);
+  for (let n = 1; n <= count; n++) {
+    await page.waitForTimeout(Math.max(0, from + 8000 + n * every - Date.now()));
+    await shot(`battle-${String(n).padStart(2, '0')}`);
+  }
+  (await import('node:fs')).writeFileSync(`${out}/engine-log.txt`, (await engineLog()).join('\n'));
+  await engine().evaluate(() => window.commanders.leaveMatch({ surrender: true })).catch(() => {});
+  step('pictures of the battle taken');
+  await browser.close();
+  process.exit(0);
+}
 await page.waitForTimeout(5000);
 await shot('match');
 // The army moves: everything selected, sent to the middle of the screen and back.

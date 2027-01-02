@@ -10,7 +10,8 @@ differs from the place's VERSION.txt.
       VERSION.txt, the READMEs and the scripts of the kit's top always go: they are small and name the kit.
       - game's commit:   game/commanders-server, game/run-game-server.sh; site: site/engine/<commit>, site/download,
                          site/app (the lobby's app names the engine)
-      - lobby's commit:  lobby-server; site: site/ but engine, download, mods and patch
+      - lobby's commit:  lobby-server; site: site/ but engine, download, mods, patch and benchmark
+      - the recordings of the benchmark: site: site/benchmark, by its line of VERSION.txt (Benchmark recordings: ...)
       - patch:           game/patch; site: site/patch
       - Tedovichka Patch: game/tpatch; site: site/tpatch (its line, which names the patch it is over too)
       - control bar:     site: site/patch (kits of after 10 Nov 2026 keep the bar in the folder of the patch's version,
@@ -19,6 +20,7 @@ differs from the place's VERSION.txt.
       site/patch of a kit is the folder of its version and the indexes that name it, so the patch of before stays on the
       site beside it for the matches that play it (hot update).
       - the app for macOS: site: site/download, by its line of VERSION.txt (Mac app: sha256 ...), as the app for Android
+      - an engine page of a mod's own: site: site/engine/<engine>-<hash> and site/engine/<commit>-<engine>, which names it
       - custom maps:     custom-maps, when their signature (names, sizes and contents) differs
       - the patch's folder: site: site/patch when the site has the patch at another folder (VERSION.txt: the patch at
                          site/patch/<version>), and from a site of before those folders site/mods/<id>/<version>/index.json
@@ -42,17 +44,21 @@ def parts(text):
     bar = re.search(r'^Control bar: (.*), in site/patch/controlbar$', text, re.M)
     tpatch = re.search(r'^(Tedovichka Patch .*), in game/tpatch', text, re.M)
     mods = dict(re.findall(r'^Mod (\S+) (\S+), data checksum', text, re.M))
+    # The engine pages of the games with an engine of their own, by the hash of their files.
+    engines = dict(re.findall(r'^Engine (\S+) ([0-9a-f]+): the page', text, re.M))
     # Where the site has the patch: site/patch/<version> from 10 Nov 2026, site/patch before.
     patch_at = re.search(r'the patch at (site/patch\S*)', text)
     # The app for Android by its content (make-kit.sh, kits of after 15 Nov 2026).
     android = re.search(r'^Android app: sha256 ([0-9a-f]+)', text, re.M)
     # The app for macOS by its content, as the app for Android (kits of after 17 Nov 2026).
     mac = re.search(r'^Mac app: sha256 ([0-9a-f]+)', text, re.M)
+    # The recordings of the benchmark by their contents: hundreds of MB, which a new lobby alone does not send again.
+    bench = re.search(r'^Benchmark recordings: ([0-9a-f]+)', text, re.M)
     return {'game': game and game.group(1), 'lobby': lobby and lobby.group(1),
             'patch': patch and patch.group(1), 'bar': bar and bar.group(1), 'mods': mods,
             'tpatch': tpatch and tpatch.group(1),
             'patch_at': patch_at and patch_at.group(1), 'android': android and android.group(1),
-            'mac': mac and mac.group(1)}
+            'mac': mac and mac.group(1), 'engines': engines, 'bench': bench and bench.group(1)}
 
 
 def maps_signature(folder):
@@ -103,7 +109,11 @@ def paths(kit, old_version, place, old_maps=''):
         out += ['lobby-server']
         if site:
             out += [f'site/{n}' for n in sorted(os.listdir(os.path.join(kit, 'site')))
-                    if n not in ('engine', 'download', 'mods', 'patch', 'tpatch')]
+                    if n not in ('engine', 'download', 'mods', 'patch', 'tpatch', 'benchmark')]
+    if site and (not new['bench'] or new['bench'] != old.get('bench')) and os.path.isdir(os.path.join(kit, 'site/benchmark')):
+        if new['bench'] or new['lobby'] != old['lobby']:
+            changed.append(f'benchmark recordings {old.get("bench")} -> {new["bench"]}')
+            out.append('site/benchmark')
     if new['patch'] != old['patch']:
         changed.append(f'patch {old["patch"]} -> {new["patch"]}')
         out += ['game/patch'] + (['site/patch'] if site else [])
@@ -132,6 +142,14 @@ def paths(kit, old_version, place, old_maps=''):
             out += [f'game/mods/{mod}'] + ([f'site/mods/{mod}'] if site else [])
             if site and os.path.exists(os.path.join(kit, 'site/mods/index.json')):
                 out.append('site/mods/index.json')
+    # The page that the lobby names has the game's commit in its folder, so it goes with a new commit too.
+    for engine, page in sorted(new['engines'].items()) if site else []:
+        if old.get('engines', {}).get(engine) != page:
+            changed.append(f'engine {engine} {old.get("engines", {}).get(engine)} -> {page}')
+            out.append(f'site/engine/{engine}-{page}')
+        elif new['game'] == old['game']:
+            continue
+        out.append(f'site/engine/{new["game"]}-{engine}')
     if old_maps == 'keep':
         # KEEP_MAPS=1 of deploy.sh: the place keeps its maps, as when the kit's are of work not yet released.
         changed.append('custom maps kept as the place has them (KEEP_MAPS=1)')

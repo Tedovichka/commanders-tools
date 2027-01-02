@@ -89,7 +89,13 @@ CASES = {
     'replay-keys': ['engine', 'server-build'],
     # C&C Generals as a mod of the Zero Hour engine: its data checked and a game of computer players to a winner.
     'generals-mod': ['engine', 'server-build', 'lobby-mods'],
+    # Zero Hour Reforged as a mod: its data checked, its generals and talents at rank 10, a save of it.
+    'zh-reforged': ['engine', 'server-build', 'lobby-mods'],
     'retaliation': ['engine', 'server-build'],
+    # Overlords with something on top die before a client without a display, which keeps its world right.
+    'overlord': ['engine', 'server-build'],
+    # A game saved by the live server is loaded by the kit's and goes on as it was.
+    'old-save': ['engine', 'server-build'],
     'det32-wine': ['engine'],
     'bot-surrender': MATCH, 'bot-lose': MATCH, 'two-reload': MATCH,
     # MAIN MENU on the results page that waits for the ending: the lobby drops the match (lobby.ts), no banner of it.
@@ -135,6 +141,21 @@ CASES = {
     'desk-linux': ['native', 'engine-device', 'engine-files', 'lobby-native'],
     'desk-windows': ['native', 'engine-device', 'engine-files', 'lobby-native'],
     'watch-contra': ['lobby-mods', 'engine-files', 'web-page', 'engine-net'],
+    # Zero Hour Reforged with the client of its own, from the lobby and back (the client itself is no part of these commits).
+    'zhr-client': ['lobby-mods', 'web-page', 'engine-net', 'server-build'],
+    'zhr-watch': ['lobby-mods', 'web-page', 'engine-net', 'server-build'],
+    'zhrm-watch': ['lobby-mods', 'web-page', 'engine-net', 'server-build'],
+    # The same played by a script in the kit's page and in the mod's own engine, and what differs (zh-reforged/client/lab).
+    'zhr-tour': ['lobby-mods', 'engine-net', 'logic-looks', 'server-build'],
+    # The cases of qa.mjs in a room of the mod: its engine has the menu, the pause, the saves and the score screen of its own.
+    **{f'zhr-{case}': ['lobby-mods', 'lobby-match', 'web-page', 'engine-net', 'server-build']
+       for case in ('save-resume', 'save-exit', 'solo-away', 'two-reload', 'two-surrender', 'two-pause', 'spectator', 'network-drop', 'resize-match')},
+    # And of Zero Hour Remastered, whose rules are those of the Community Patch and whose engine draws by itself.
+    **{f'zhrm-{case}': ['lobby-mods', 'lobby-match', 'web-page', 'engine-net', 'server-build']
+       for case in ('save-resume', 'save-exit', 'solo-away', 'two-reload', 'two-surrender', 'two-pause', 'spectator', 'network-drop', 'resize-match',
+                    'bot-surrender')},
+    # Both in a browser without WebGPU, where their engines draw on WebGL 2 (every other case has such a twin by name too).
+    **{f'{mod}-{case}-webgl': ['lobby-mods', 'web-page'] for mod in ('zhr', 'zhrm') for case in ('solo-away', 'two-reload', 'resize-match')},
     'contra-widow-jump': ['logic-contain', 'engine-net', 'lobby-mods'],
     'contra-laser-fence': ['logic-powers', 'engine-net', 'lobby-mods'],
     'bench-local': ['engine-net', 'web-page', 'lobby-settings', 'lobby-bench'],
@@ -256,12 +277,13 @@ def main():
     cases = {c: parts for c, parts in CASES.items()
              if args.native or c not in ('det32-wine', 'native', 'native-linux', 'desk-linux', 'desk-windows')}
     if not args.mods:
-        for case in ('watch-contra', 'contra-widow-jump', 'contra-laser-fence'):
-            cases.pop(case, None)
+        for case in [c for c in cases if c.startswith(('zhr-', 'zhrm-')) or c in ('watch-contra', 'contra-widow-jump', 'contra-laser-fence')]:
+            cases.pop(case)
     else:
         for mod in kit['mods']:
             if MOD_PATHS.get(mod, MOD_PARTS):
                 cases[f'mod-{mod}'] = MOD_PATHS[mod]
+                cases[f'bench-mod-{mod}'] = sorted({*CASES['bench-local'], 'lobby-mods', *MOD_PATHS[mod]})
     tier_of = {}
     sys.path.insert(0, os.path.join(HERE, 'lib'))
     import suite  # noqa: E402  the tiers of the suite, to call it by tier
@@ -269,7 +291,7 @@ def main():
         for name in names:
             tier_of.setdefault(name, tier)
     tier_of.update({'det32-wine': 'server', 'native': 'full', 'native-linux': 'full', 'desk-linux': 'full', 'desk-windows': 'full',
-                    'watch-contra': 'full', 'contra-widow-jump': 'full', 'contra-laser-fence': 'full'})
+                    **{case: 'full' for case in suite.MOD_CHECKS}})
 
     pick, unmapped = {}, set()
     for case, parts in cases.items():

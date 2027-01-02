@@ -1,0 +1,72 @@
+slot 0
+origin start
+money 50000
+rank 5
+sciencePurchasePoints 20
+object AmericaCommandCenter -420 0 0 -1.5708 1 0 -1 1 0 -
+object AmericaPowerPlant -120 -190 0 -1.5708 0.35 0 -1 2 0 -
+object AmericaBarracks -120 190 0 -1.5708 0.2 0 -1 3 0 -
+object AmericaTankCrusader -60 -100 0 -1.5708 1 0 -1 4 0 -
+object AmericaTankCrusader -60 -55 0 -1.5708 1 1 -1 5 0 -
+object AmericaTankCrusader -60 -10 0 -1.5708 1 2 -1 6 0 -
+object AmericaTankCrusader -60 35 0 -1.5708 1 3 -1 7 0 -
+object AmericaTankCrusader -60 80 0 -1.5708 1 0 -1 8 0 -
+object AmericaTankPaladin -110 -70 0 -1.5708 1 0 -1 9 0 -
+object AmericaTankPaladin -110 -10 0 -1.5708 1 0 -1 10 0 -
+object AmericaTankPaladin -110 50 0 -1.5708 1 0 -1 11 0 -
+object AmericaInfantryRanger -25 -120 0 -1.5708 1 0 -1 12 0 -
+object AmericaInfantryRanger -25 -92 0 -1.5708 1 0 -1 13 0 -
+object AmericaInfantryRanger -25 -64 0 -1.5708 1 0 -1 14 0 -
+object AmericaInfantryRanger -25 -36 0 -1.5708 1 0 -1 15 0 -
+object AmericaInfantryRanger -25 -8 0 -1.5708 1 0 -1 16 0 -
+object AmericaInfantryRanger -25 20 0 -1.5708 1 0 -1 17 0 -
+object AmericaInfantryRanger -25 48 0 -1.5708 1 0 -1 18 0 -
+object AmericaInfantryRanger -25 76 0 -1.5708 1 0 -1 19 0 -
+object AmericaInfantryMissileDefender -85 -90 0 -1.5708 1 0 -1 20 0 -
+object AmericaInfantryMissileDefender -85 -40 0 -1.5708 1 0 -1 21 0 -
+object AmericaInfantryMissileDefender -85 10 0 -1.5708 1 0 -1 22 0 -
+object AmericaInfantryMissileDefender -85 60 0 -1.5708 1 0 -1 23 0 -
+object AmericaVehicleTomahawk -210 -60 0 -1.5708 1 0 -1 24 0 -
+object AmericaVehicleTomahawk -210 60 0 -1.5708 1 0 -1 25 0 -
+object AmericaVehicleComanche -160 120 0 -1.5708 1 0 -1 26 0 -
+object AmericaVehicleComanche -160 -120 0 -1.5708 1 0 -1 27 0 -
+slot 1
+origin start
+money 5000
+object GLACommandCenter 0 0 0 -1.5708 1 0 -1 28 0 -
+object GLAArmsDealer 1309 144 0 -1.5708 0.5 0 -1 29 0 -
+object GLAStingerSite 1369 -66 0 -1.5708 1 0 -1 30 0 -
+object GLATunnelNetwork 1329 -146 0 -1.5708 1 0 -1 31 0 -
+object GLATankScorpion 1409 114 0 -1.5708 1 0 -1 32 0 -
+object GLATankScorpion 1409 69 0 -1.5708 1 1 -1 33 0 -
+object GLATankScorpion 1409 24 0 -1.5708 1 2 -1 34 0 -
+object GLATankScorpion 1409 -21 0 -1.5708 1 3 -1 35 0 -
+object GLATankScorpion 1409 -66 0 -1.5708 1 0 -1 36 0 -
+object GLATankScorpion 1409 -111 0 -1.5708 1 1 -1 37 0 -
+object GLATankMarauder 1359 74 0 -1.5708 1 0 -1 38 0 -
+object GLATankMarauder 1359 14 0 -1.5708 1 0 -1 39 0 -
+object GLATankMarauder 1359 -46 0 -1.5708 1 0 -1 40 0 -
+object GLAInfantryRebel 1444 134 0 -1.5708 1 0 -1 41 0 -
+object GLAInfantryRebel 1444 109 0 -1.5708 1 0 -1 42 0 -
+object GLAInfantryRebel 1444 84 0 -1.5708 1 0 -1 43 0 -
+object GLAInfantryRebel 1444 59 0 -1.5708 1 0 -1 44 0 -
+object GLAInfantryRebel 1444 34 0 -1.5708 1 0 -1 45 0 -
+object GLAInfantryRebel 1444 9 0 -1.5708 1 0 -1 46 0 -
+object GLAInfantryRebel 1444 -16 0 -1.5708 1 0 -1 47 0 -
+object GLAInfantryRebel 1444 -41 0 -1.5708 1 0 -1 48 0 -
+object GLAInfantryRebel 1444 -66 0 -1.5708 1 0 -1 49 0 -
+object GLAInfantryRebel 1444 -91 0 -1.5708 1 0 -1 50 0 -
+object GLAInfantryRebel 1444 -116 0 -1.5708 1 0 -1 51 0 -
+object GLAInfantryRebel 1444 -141 0 -1.5708 1 0 -1 52 0 -
+object GLAInfantryTunnelDefender 1389 94 0 -1.5708 1 0 -1 53 0 -
+object GLAInfantryTunnelDefender 1389 49 0 -1.5708 1 0 -1 54 0 -
+object GLAInfantryTunnelDefender 1389 4 0 -1.5708 1 0 -1 55 0 -
+object GLAInfantryTunnelDefender 1389 -41 0 -1.5708 1 0 -1 56 0 -
+object GLAInfantryTunnelDefender 1389 -86 0 -1.5708 1 0 -1 57 0 -
+object GLAVehicleTechnical 1424 164 0 -1.5708 1 0 -1 58 0 -
+object GLAVehicleTechnical 1424 4 0 -1.5708 1 0 -1 59 0 -
+object GLAVehicleTechnical 1424 -156 0 -1.5708 1 0 -1 60 0 -
+object GLAVehicleToxinTruck 1399 -26 0 -1.5708 1 0 -1 61 0 -
+object GLAVehicleQuadCannon 1379 54 0 -1.5708 1 0 -1 62 0 -
+object GLAVehicleRocketBuggy 1289 -6 0 -1.5708 1 0 -1 63 0 -
+object GLAVehicleScudLauncher 1219 -46 0 -1.5708 1 0 -1 64 0 -
